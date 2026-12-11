@@ -1,0 +1,60 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Reference · Mesh anatomy</title>
+<link rel="stylesheet" href="../assets/course.css">
+</head>
+<body>
+<main>
+
+<nav class="crumbs">Learn Istio · Reference · from <a href="../lessons/0001-two-ways-into-the-mesh.html">Lesson 1</a></nav>
+
+<h1>Mesh anatomy</h1>
+<p class="subtitle">What runs where, and how a workload gets in. Istio 1.32.</p>
+
+<h2>Components</h2>
+<table>
+<tr><th>Component</th><th>Plane</th><th>Runs as</th><th>Job</th></tr>
+<tr><td><strong>istiod</strong></td><td>Control</td><td>Deployment in <code>istio-system</code></td><td>Service discovery, config and certificates for every proxy.</td></tr>
+<tr><td><strong>Envoy sidecar</strong></td><td>Data</td><td><code>istio-proxy</code> container in each pod</td><td>Full L4 + L7 proxy for that one pod.</td></tr>
+<tr><td><strong>ztunnel</strong></td><td>Data</td><td>DaemonSet (one per node)</td><td>Ambient L3/L4: mTLS, authn, L4 authz, telemetry.</td></tr>
+<tr><td><strong>waypoint</strong></td><td>Data</td><td>Envoy Deployment (optional, usually per namespace)</td><td>Ambient L7: HTTP routing, retries, L7 policy.</td></tr>
+<tr><td><strong>istio-cni</strong></td><td>Node agent</td><td>DaemonSet</td><td>Installed by the ambient profile alongside ztunnel.</td></tr>
+</table>
+
+<h2>Sidecar vs ambient at a glance</h2>
+<table>
+<tr><th></th><th>Sidecar</th><th>Ambient</th></tr>
+<tr><td>Join label</td><td><code>istio-injection=enabled</code></td><td><code>istio.io/dataplane-mode=ambient</code></td></tr>
+<tr><td>Restart to join?</td><td>Yes: injection happens at pod creation</td><td>No</td></tr>
+<tr><td>Pod READY</td><td><code>2/2</code> (app + istio-proxy)</td><td><code>1/1</code> (unchanged)</td></tr>
+<tr><td>L7 features</td><td>Always on, per pod</td><td>Only via a waypoint</td></tr>
+<tr><td>Multi-cluster, multi-network, VMs</td><td>Yes</td><td>Not yet</td></tr>
+<tr><td><code>EnvoyFilter</code></td><td>Yes</td><td>Not supported</td></tr>
+<tr><td>Added latency p90/p99*</td><td>0.63–0.88 ms</td><td>0.16–0.20 ms (waypoint 0.40–0.50 ms)</td></tr>
+</table>
+<p class="note" style="float:none;width:auto;margin:0">* Istio's own benchmark on the <a href="https://istio.io/latest/docs/overview/dataplane-modes/">dataplane-modes</a> page.</p>
+
+<h3>Mixing rules</h3>
+<p>One mode per namespace. If a pod or namespace carries both labels, <strong>sidecar wins</strong>. Sidecar and ambient pods can talk to each other within the same mesh. A pod-level ambient label overrides the namespace label.</p>
+
+<h2>Commands</h2>
+<pre><code><span class="out"># install (both modes available)</span>
+istioctl install --set profile=ambient --skip-confirmation
+
+<span class="out"># join a namespace</span>
+kubectl label namespace NS istio-injection=enabled            <span class="out"># sidecar, then restart workloads</span>
+kubectl label namespace NS istio.io/dataplane-mode=ambient    <span class="out"># ambient, no restart</span>
+
+<span class="out"># verify</span>
+istioctl version
+istioctl proxy-status                <span class="out"># Envoys (sidecars, gateways) and their sync with istiod</span>
+istioctl ztunnel-config workloads    <span class="out"># ambient: PROTOCOL HBONE = in the mesh</span></code></pre>
+
+<footer>Sources: <a href="https://istio.io/latest/docs/ops/deployment/architecture/">architecture</a> · <a href="https://istio.io/latest/docs/ambient/overview/">ambient overview</a> · <a href="https://istio.io/latest/docs/setup/additional-setup/sidecar-injection/">sidecar injection</a> · <a href="https://istio.io/latest/docs/ambient/usage/add-workloads/">add workloads</a> · <a href="https://istio.io/latest/docs/overview/dataplane-modes/">dataplane modes</a> · <a href="https://istio.io/latest/docs/setup/additional-setup/config-profiles/">profiles</a></footer>
+
+</main>
+</body>
+</html>

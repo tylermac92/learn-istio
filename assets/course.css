@@ -1,0 +1,127 @@
+/* Shared stylesheet for every lesson and reference doc. Tufte-ish: one readable column, notes in the margin on wide screens. */
+:root {
+  --ink: #1d1d1b;
+  --muted: #6b6b66;
+  --paper: #fffff8;
+  --rule: #d8d6c8;
+  --code-bg: #f3f1e6;
+  --accent: #46607a;      /* Istio-ish slate blue, used sparingly */
+  --good: #2f6b3a;
+  --bad: #9a3324;
+  --measure: 38rem;
+}
+
+* { box-sizing: border-box; }
+
+body {
+  margin: 0;
+  background: var(--paper);
+  color: var(--ink);
+  font: 1.125rem/1.6 "Iowan Old Style", "Palatino Linotype", Palatino, Georgia, serif;
+}
+
+main {
+  max-width: var(--measure);
+  margin: 0 auto;
+  padding: 3rem 1.25rem 6rem;
+}
+@media (min-width: 70rem) { main { margin-left: max(4rem, calc(50% - 30rem)); } }
+
+nav.crumbs { font-size: .85rem; color: var(--muted); letter-spacing: .02em; }
+nav.crumbs a { color: var(--muted); }
+
+h1 { font-weight: 400; font-size: 2.3rem; line-height: 1.15; margin: .5rem 0 .25rem; }
+.subtitle { font-style: italic; color: var(--muted); margin: 0 0 2rem; font-size: 1.25rem; }
+h2 { font-weight: 400; font-style: italic; font-size: 1.6rem; margin: 2.75rem 0 .5rem; }
+h3 { font-weight: 600; font-size: 1.05rem; margin: 1.75rem 0 .25rem; }
+
+a { color: var(--accent); text-underline-offset: .15em; }
+strong { font-weight: 600; }
+
+/* Margin notes: inline on narrow screens, floated into the margin on wide ones. */
+.note {
+  display: block;
+  font-size: .85rem;
+  line-height: 1.4;
+  color: var(--muted);
+  border-left: 2px solid var(--rule);
+  padding-left: .6rem;
+  margin: .4rem 0 1rem;
+}
+@media (min-width: 70rem) {
+  .note { float: right; clear: right; width: 15rem; margin: .2rem -18rem 1rem 0; border: 0; padding: 0; }
+}
+
+/* Citation markers */
+sup.cite a { text-decoration: none; font-size: .75em; }
+
+.win {
+  border: 1px solid var(--rule);
+  background: #fbfaf0;
+  padding: .9rem 1.1rem;
+  margin: 1.5rem 0;
+}
+.win b { font-variant: small-caps; letter-spacing: .05em; color: var(--accent); }
+
+pre, code { font-family: "JetBrains Mono", "SF Mono", Menlo, Consolas, monospace; font-size: .85em; }
+code { background: var(--code-bg); padding: .05em .3em; border-radius: 2px; }
+pre {
+  background: var(--code-bg);
+  padding: .8rem 1rem;
+  overflow-x: auto;
+  line-height: 1.45;
+  border-left: 3px solid var(--accent);
+}
+pre code { background: none; padding: 0; font-size: 1em; }
+pre .out { color: var(--muted); }
+
+table { border-collapse: collapse; width: 100%; font-size: .95rem; margin: 1rem 0; }
+th, td { text-align: left; padding: .4rem .6rem .4rem 0; border-bottom: 1px solid var(--rule); vertical-align: top; }
+th { font-weight: 600; border-bottom: 2px solid var(--ink); }
+
+ol.steps { padding-left: 1.3rem; }
+ol.steps > li { margin-bottom: 1.4rem; }
+ol.steps > li::marker { font-weight: 600; color: var(--accent); }
+
+details { border-top: 1px solid var(--rule); padding: .6rem 0; }
+details summary { cursor: pointer; color: var(--accent); }
+
+.ask {
+  margin-top: 3rem;
+  padding-top: 1rem;
+  border-top: 2px solid var(--ink);
+  font-style: italic;
+}
+
+footer { margin-top: 3rem; font-size: .85rem; color: var(--muted); }
+
+/* Quiz widget (see quiz.js) */
+.quiz { margin: 1.5rem 0; padding: 1rem 1.1rem; border: 1px solid var(--rule); background: #fff; }
+.quiz .q { margin: 0 0 .7rem; font-weight: 600; }
+.quiz button {
+  display: block; width: 100%; text-align: left;
+  font: inherit; font-size: 1rem;
+  background: var(--paper); color: var(--ink);
+  border: 1px solid var(--rule); padding: .45rem .7rem; margin: .35rem 0;
+  cursor: pointer;
+}
+.quiz button:hover:not(:disabled) { border-color: var(--accent); }
+.quiz button.right { border-color: var(--good); background: #eef5ec; }
+.quiz button.wrong { border-color: var(--bad); background: #f8ece9; text-decoration: line-through; }
+.quiz .fb { margin: .6rem 0 0; font-size: .95rem; min-height: 1.2em; }
+.quiz .fb.right { color: var(--good); }
+.quiz .fb.wrong { color: var(--bad); }
+
+@media print {
+  body { background: #fff; font-size: 11pt; }
+  main { max-width: none; margin: 0; padding: 0; }
+  .note { float: none; width: auto; margin: .3rem 0; }
+  .quiz button { border: 1px solid #999; }
+  .quiz .fb { display: none; }
+  details { display: block; }
+  details > *:not(summary) { display: block; }
+  a { color: inherit; }
+  pre { white-space: pre-wrap; border-left: 2px solid #999; }
+  h2, h3 { break-after: avoid; }
+  pre, table, .quiz { break-inside: avoid; }
+}

@@ -1,0 +1,33 @@
+# Istio Resources
+
+Current Istio release when this was written: **1.32.1** (2 Dec 2026). Supported on Kubernetes 1.33–1.37.
+
+## Knowledge
+
+- [Istio docs: Sidecar or ambient?](https://istio.io/latest/docs/overview/dataplane-modes/)
+  The official comparison of the two data-plane modes: feature gaps, latency and resource numbers. Use for: the mode decision.
+- [Istio docs: Architecture](https://istio.io/latest/docs/ops/deployment/architecture/)
+  Control plane vs data plane, and what istiod and Envoy do. Use for: the overall mental model.
+- [Istio docs: Ambient mode overview](https://istio.io/latest/docs/ambient/overview/) and [ambient data plane](https://istio.io/latest/docs/ambient/architecture/data-plane/)
+  ztunnel, waypoints and HBONE. Use for: anything about how ambient works.
+- [Istio docs: Installing the sidecar](https://istio.io/latest/docs/setup/additional-setup/sidecar-injection/)
+  How the injection webhook works and when injection happens. Use for: sidecar lifecycle and restart questions.
+- [Istio docs: Add workloads to ambient](https://istio.io/latest/docs/ambient/usage/add-workloads/)
+  Ambient labels, and the rules for mixing them with sidecar labels. Use for: onboarding namespaces.
+- [Istio docs: Configuration profiles](https://istio.io/latest/docs/setup/additional-setup/config-profiles/)
+  What each install profile (default, demo, minimal, ambient…) deploys. Use for: install decisions.
+- [Istio docs: Getting started (ambient)](https://istio.io/latest/docs/ambient/getting-started/) and [kind setup](https://istio.io/latest/docs/setup/platform-setup/kind/)
+  The canonical install path for a local lab.
+- [Istio docs: Debugging Envoy and istiod](https://istio.io/latest/docs/ops/diagnostic-tools/proxy-cmd/)
+  `istioctl proxy-status` and `proxy-config`. Use for: on-call debugging.
+- [Istio news / release notes](https://istio.io/latest/news/)
+  Release notes and security bulletins. Use for: upgrade planning, CVE checks.
+
+## Wisdom (Communities)
+
+- [Istio community page](https://istio.io/community/)
+  The official entry point to Slack and GitHub discussions. User Q&A has moved from discuss.istio.io (now read-only) to [GitHub](https://discuss.istio.io/t/istio-discussions-are-moving-to-github/17855) and Slack. Use for: production war stories, "is this a bug?".
+
+## Gaps
+- No vetted long-form book or course yet. Look for an up-to-date (ambient-era) book or the Istio Certified Associate syllabus.
+- No production-scale operations guide (upgrades, canary control-plane revisions) captured yet.

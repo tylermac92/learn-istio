@@ -1,0 +1,139 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Lesson 1 · Two ways into the mesh</title>
+<link rel="stylesheet" href="../assets/course.css">
+</head>
+<body>
+<main>
+
+<nav class="crumbs">Learn Istio · Lesson 1 · <a href="../reference/mesh-anatomy.html">Reference: mesh anatomy</a></nav>
+
+<h1>Two ways into the mesh</h1>
+<p class="subtitle">Sidecar vs ambient, seen with your own eyes on a kind cluster.</p>
+
+<p>Your team hasn't picked a data-plane mode yet, and as the platform owner the choice will land on you. Before reading feature matrices, you need to <em>feel</em> the biggest operational difference between the two modes: <strong>what it takes to bring a workload into the mesh</strong>. That decides how painful every onboarding and every upgrade will be.</p>
+
+<div class="win"><b>Today's win</b>: a kind cluster running Istio 1.32.1, with one namespace in sidecar mode and one in ambient mode, and you can explain why only one of them needed a restart.</div>
+
+<h2>The model in sixty seconds</h2>
+
+<p>A mesh has two halves.<span class="note">Architecture: <a href="https://istio.io/latest/docs/ops/deployment/architecture/">istio.io/…/architecture</a></span> The <strong>data plane</strong> is a set of proxies that sit in the path of every request between your services. The <strong>control plane</strong>, a single binary called <strong>istiod</strong>, "provides service discovery, configuration and certificate management": it tells the proxies what to do and hands them the certificates for mTLS.</p>
+
+<p>Istio gives you two shapes of data plane:</p>
+
+<h3>Sidecar mode</h3>
+<p>An <strong>Envoy</strong> proxy container is added to <em>every pod</em>. The injection is done by a mutating admission webhook, and "injection occurs at pod creation time".<span class="note">Sidecar injection: <a href="https://istio.io/latest/docs/setup/additional-setup/sidecar-injection/">istio.io/…/sidecar-injection</a></span> Each pod gets its own full L4 + L7 proxy.</p>
+
+<h3>Ambient mode</h3>
+<p>No proxy in your pods. Instead, a <strong>ztunnel</strong> ("Zero Trust tunnel") runs once per node and handles L3/L4: mTLS, authentication, L4 authorization and telemetry.<span class="note">Ambient overview: <a href="https://istio.io/latest/docs/ambient/overview/">istio.io/…/ambient/overview</a></span> If a namespace needs L7 features (HTTP routing, retries, L7 policy), you add an optional <strong>waypoint</strong>, which is an Envoy deployment shared by that namespace. Pod traffic "will be transparently redirected to the node-local ztunnel".<span class="note">Ambient data plane: <a href="https://istio.io/latest/docs/ambient/architecture/data-plane/">istio.io/…/data-plane</a></span></p>
+
+<div class="quiz" data-answer="a" data-why="istiod is the control plane: discovery, configuration and certificates. Envoy and ztunnel are data-plane proxies that receive what istiod sends.">
+  <p class="q">Which component hands configuration and certificates to the proxies?</p>
+  <button data-k="b">ztunnel, the node proxy</button>
+  <button data-k="a">istiod, the control plane</button>
+  <button data-k="c">Envoy, the sidecar proxy</button>
+</div>
+
+<h2>Predict first</h2>
+<p>Commit to an answer before you open the terminal. The lab will tell you if you were right.</p>
+
+<div class="quiz" data-answer="b" data-why="Injection rewrites the pod spec at creation time, so pods that already exist are untouched until they're recreated. You'll confirm this in step 6.">
+  <p class="q">A namespace already has running pods. You label it <code>istio-injection=enabled</code>. What happens to those running pods?</p>
+  <button data-k="a">They get a sidecar within seconds</button>
+  <button data-k="b">Nothing, until each pod is recreated</button>
+  <button data-k="c">Kubernetes restarts them to add one</button>
+</div>
+
+<div class="quiz" data-answer="a" data-why="The docs say “there is no need to restart applications to add them to the mesh”. The pod is unchanged; its traffic is redirected to the node's ztunnel. You'll confirm this in step 6.">
+  <p class="q">Same namespace, but the label is <code>istio.io/dataplane-mode=ambient</code>. The running pods…</p>
+  <button data-k="b">join the mesh after a restart</button>
+  <button data-k="c">stay outside until you redeploy</button>
+  <button data-k="a">join the mesh with no restart</button>
+</div>
+
+<h2>Lab · about 20 minutes</h2>
+<p>You need Docker, <a href="https://kind.sigs.k8s.io/docs/user/quick-start/#installation">kind</a> and kubectl. Commands follow the official <a href="https://istio.io/latest/docs/setup/platform-setup/kind/">kind</a> and <a href="https://istio.io/latest/docs/ambient/getting-started/">ambient getting-started</a> guides.</p>
+
+<ol class="steps">
+<li><strong>Create a cluster.</strong>
+<pre><code>kind create cluster --name istio-testing</code></pre></li>
+
+<li><strong>Get istioctl, pinned to the current release.</strong>
+<pre><code>curl -L https://istio.io/downloadIstio | ISTIO_VERSION=1.32.1 sh -
+cd istio-1.32.1
+export PATH=$PWD/bin:$PATH
+istioctl version</code></pre>
+<span class="note">Pin the version. In production you'll upgrade on purpose, never by accident.</span></li>
+
+<li><strong>Install Istio with the <code>ambient</code> profile.</strong>
+<pre><code>istioctl install --set profile=ambient --skip-confirmation
+kubectl get pods -n istio-system -o wide</code></pre>
+The ambient profile installs istiod, istio-cni and ztunnel.<span class="note">Profiles: <a href="https://istio.io/latest/docs/setup/additional-setup/config-profiles/">istio.io/…/config-profiles</a></span> It also includes the sidecar-injection webhook, so this one install can run <em>both</em> modes. Look at the output: ztunnel and istio-cni are DaemonSets, so you should see one of each per node.</li>
+
+<li><strong>Deploy the same app twice, <em>before</em> joining the mesh.</strong>
+<pre><code>kubectl create namespace side
+kubectl create namespace amb
+kubectl apply -n side -f samples/httpbin/httpbin.yaml
+kubectl apply -n amb  -f samples/httpbin/httpbin.yaml
+kubectl get pods -A -l app=httpbin</code></pre>
+Both should show <code>READY 1/1</code>: one container each, no mesh.</li>
+
+<li><strong>Join each namespace to the mesh, one per mode.</strong>
+<pre><code>kubectl label namespace side istio-injection=enabled
+kubectl label namespace amb  istio.io/dataplane-mode=ambient</code></pre>
+<span class="note">Never put both labels on one namespace. If you do, sidecar wins. <a href="https://istio.io/latest/docs/ambient/usage/add-workloads/">add-workloads</a></span></li>
+
+<li><strong>Check your predictions.</strong>
+<pre><code>kubectl get pods -A -l app=httpbin
+istioctl ztunnel-config workloads</code></pre>
+In <code>side</code>, the pod is still <code>1/1</code>: it has no sidecar yet. In the ztunnel output, find the httpbin pod in <code>amb</code>. Its <code>PROTOCOL</code> column should read <code>HBONE</code>, Istio's mTLS tunnel, which means it's in the mesh, with no restart.<span class="note">Verifying ambient: <a href="https://istio.io/latest/docs/ambient/usage/verify-mtls-enabled/">verify-mtls-enabled</a></span></li>
+
+<li><strong>Now pay the sidecar tax.</strong>
+<pre><code>kubectl rollout restart deployment/httpbin -n side
+kubectl get pods -n side
+istioctl proxy-status</code></pre>
+The new pod shows <code>2/2</code>: your app plus <code>istio-proxy</code>. <code>proxy-status</code> lists that Envoy and whether it's in sync with istiod.<span class="note">proxy-status: <a href="https://istio.io/latest/docs/ops/diagnostic-tools/proxy-cmd/">proxy-cmd</a></span></li>
+</ol>
+
+<p>Keep the cluster. The next lessons build on it. (To tear it down: <code>kind delete cluster --name istio-testing</code>.)</p>
+
+<h2>Explain it back</h2>
+<p>Without scrolling up, answer in a sentence or two, then post your answer to me in chat:</p>
+
+<details>
+<summary>Why did <code>side</code> need a restart while <code>amb</code> didn't, and what does that mean for rolling the mesh out to 200 services?</summary>
+<p>Sidecar injection is done by a webhook that edits the pod spec <em>when the pod is created</em>. A running pod can't gain a container, so every workload must be recreated to join, and recreated again on every Istio upgrade to get the new proxy version. Ambient leaves pods untouched: the node's ztunnel picks up the traffic, so a label is enough. For 200 services, sidecar means coordinating 200 rollouts, and ambient means flipping namespace labels.</p>
+</details>
+
+<h2>Don't decide yet</h2>
+<p>Ambient looks like the clear winner here, but it isn't the whole picture. Sidecar mode still has features ambient lacks, such as multi-cluster, multi-network and VM support, and the <code>EnvoyFilter</code> API isn't supported in ambient.<span class="note"><a href="https://istio.io/latest/docs/overview/dataplane-modes/">dataplane-modes</a></span> Sidecars also give every workload its own dedicated proxy.</p>
+
+<div class="quiz" data-answer="b" data-why="ztunnel is a DaemonSet: one instance per node, shared by every ambient pod on that node.">
+  <p class="q">A 3-node cluster runs the ambient profile. How many ztunnel pods are there?</p>
+  <button data-k="a">One for the whole cluster</button>
+  <button data-k="c">One per meshed application pod</button>
+  <button data-k="b">One on every single node</button>
+</div>
+
+<div class="quiz" data-answer="a" data-why="VM support (along with multi-cluster and multi-network) is listed as not yet implemented in ambient mode as of Istio 1.32.">
+  <p class="q">Your team must bring VM workloads into the mesh. Which mode supports that today?</p>
+  <button data-k="a">Sidecar mode only</button>
+  <button data-k="b">Ambient mode only</button>
+  <button data-k="c">Both modes equally</button>
+</div>
+
+<h2>Read next</h2>
+<p><strong>Primary source:</strong> <a href="https://istio.io/latest/docs/overview/dataplane-modes/">Istio docs: <em>Sidecar or ambient?</em></a>. It's short, and it's the official feature-and-cost comparison you'll cite when you write up your team's decision. As you read, note which of its "not yet in ambient" items your team actually needs.</p>
+<p>Keep the <a href="../reference/mesh-anatomy.html">mesh anatomy reference</a> handy. It sums up this lesson on one page.</p>
+
+<p class="ask">Stuck on a step, seeing different output, or curious why something works the way it does? Ask me. I'm your teacher for this, and a confusing step is worth a question.</p>
+
+<footer>Written for Istio 1.32.1 (December 2026). Up next: proving mTLS is on, and turning it to STRICT.</footer>
+
+</main>
+<script src="../assets/quiz.js"></script>
+</body>
+</html>
