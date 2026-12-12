@@ -40,14 +40,14 @@
 <h2>Predict first</h2>
 <p>Commit to an answer before you open the terminal. The lab will tell you if you were right.</p>
 
-<div class="quiz" data-answer="b" data-why="Injection rewrites the pod spec at creation time, so pods that already exist are untouched until they're recreated. You'll confirm this in step 6.">
+<div class="quiz" data-answer="b" data-why="Injection rewrites the pod spec at creation time, so pods that already exist are untouched until they're recreated. You'll confirm this in step 7.">
   <p class="q">A namespace already has running pods. You label it <code>istio-injection=enabled</code>. What happens to those running pods?</p>
   <button data-k="a">They get a sidecar within seconds</button>
   <button data-k="b">Nothing, until each pod is recreated</button>
   <button data-k="c">Kubernetes restarts them to add one</button>
 </div>
 
-<div class="quiz" data-answer="a" data-why="The docs say “there is no need to restart applications to add them to the mesh”. The pod is unchanged; its traffic is redirected to the node's ztunnel. You'll confirm this in step 6.">
+<div class="quiz" data-answer="a" data-why="The docs say “there is no need to restart applications to add them to the mesh”. The pod is unchanged; its traffic is redirected to the node's ztunnel. You'll confirm this in step 7.">
   <p class="q">Same namespace, but the label is <code>istio.io/dataplane-mode=ambient</code>. The running pods…</p>
   <button data-k="b">join the mesh after a restart</button>
   <button data-k="c">stay outside until you redeploy</button>
@@ -58,6 +58,10 @@
 <p>You need Docker, <a href="https://kind.sigs.k8s.io/docs/user/quick-start/#installation">kind</a> and kubectl. Commands follow the official <a href="https://istio.io/latest/docs/setup/platform-setup/kind/">kind</a> and <a href="https://istio.io/latest/docs/ambient/getting-started/">ambient getting-started</a> guides.</p>
 
 <ol class="steps">
+<li><strong>Check the host kernel.</strong> kind nodes share your host's kernel, and ambient mode's default iptables backend needs the <code>xt_connmark</code> module.<span class="note">Module list: <a href="https://istio.io/latest/docs/ops/deployment/platform-requirements/">platform requirements</a>. On WSL2, an old 5.15 kernel lacks it. Run <code>wsl --update</code> in PowerShell, then <code>wsl --shutdown</code>.</span>
+<pre><code>sudo modprobe xt_connmark && echo ok</code></pre>
+If this fails, ambient pods will get stuck in <code>ContainerCreating</code> with <code>istio-cni</code> errors. Fix the kernel first.</li>
+
 <li><strong>Create a cluster.</strong>
 <pre><code>kind create cluster --name istio-testing</code></pre></li>
 
