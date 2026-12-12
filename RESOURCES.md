@@ -18,6 +18,14 @@ Current Istio release when this was written: **1.32.1** (2 Dec 2026). Supported 
   What each install profile (default, demo, minimal, ambient…) deploys. Use for: install decisions.
 - [Istio docs: Getting started (ambient)](https://istio.io/latest/docs/ambient/getting-started/) and [kind setup](https://istio.io/latest/docs/setup/platform-setup/kind/)
   The canonical install path for a local lab.
+- [Istio docs: Security concepts](https://istio.io/latest/docs/concepts/security/)
+  Identity, mutual TLS, and how peer authentication scope and precedence work. Use for: the "why" behind any security policy.
+- [Istio docs: PeerAuthentication reference](https://istio.io/latest/docs/reference/config/security/peer_authentication/)
+  Every field and mode. Use for: writing or reviewing mTLS policies.
+- [Istio docs: Authentication policy task](https://istio.io/latest/docs/tasks/security/authentication/authn-policy/) and [Mutual TLS migration](https://istio.io/latest/docs/tasks/security/authentication/mtls-migration/)
+  Hands-on STRICT and PERMISSIVE behaviour (the X-Forwarded-Client-Cert proof), and the safe order for going STRICT. Use for: the production rollout runbook.
+- [Istio docs: Ambient L4 policy](https://istio.io/latest/docs/ambient/usage/l4-policy/) and [Verify mTLS in ambient](https://istio.io/latest/docs/ambient/usage/verify-mtls-enabled/)
+  What ztunnel enforces (no DISABLE), plus ztunnel logs and metrics for proof. Use for: ambient security questions.
 - [Istio docs: Debugging Envoy and istiod](https://istio.io/latest/docs/ops/diagnostic-tools/proxy-cmd/)
   `istioctl proxy-status` and `proxy-config`. Use for: on-call debugging.
 - [Istio news / release notes](https://istio.io/latest/news/)

@@ -1,0 +1,140 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Lesson 2 · Close the plaintext door</title>
+<link rel="stylesheet" href="../assets/course.css">
+</head>
+<body>
+<main>
+
+<nav class="crumbs">Learn Istio · Lesson 2 · <a href="0001-two-ways-into-the-mesh.html">← Lesson 1</a> · <a href="../reference/mtls.html">Reference: mTLS</a> · <a href="../GLOSSARY.md">Glossary</a></nav>
+
+<h1>Close the plaintext door</h1>
+<p class="subtitle">Prove mTLS is on, then find out why "on" isn't the same as "enforced".</p>
+
+<p>Sooner or later your security team will ask: <em>"Is our mesh encrypted?"</em> As the platform owner, you'll need an answer you can prove with a command. As the on-call engineer, you'll need to know what breaks when you tighten it.</p>
+
+<div class="win"><b>Today's win</b>: you'll show the cryptographic identity of a caller in both sidecar and ambient mode, watch a plaintext client get through, and then close that door with one mesh-wide policy.</div>
+
+<h2>Warm-up from Lesson 1</h2>
+
+<div class="quiz" data-answer="b" data-why="The side namespace was labeled in Lesson 1, so any pod created there now gets istio-proxy injected at creation: app + proxy = 2/2.">
+  <p class="q">You'll deploy a new <code>curl</code> pod into the <code>side</code> namespace, which you already labeled. What READY count will it show?</p>
+  <button data-k="a">1/1, it has no sidecar</button>
+  <button data-k="b">2/2, sidecar injected at creation</button>
+  <button data-k="c">2/2, but only after restart</button>
+</div>
+
+<h2>The idea</h2>
+
+<p>Every workload in the mesh gets a certificate from istiod that carries a <strong>SPIFFE identity</strong> derived from its namespace and service account, such as <code>spiffe://cluster.local/ns/side/sa/curl</code>.<span class="note">Format as shown in the <a href="https://istio.io/latest/docs/tasks/security/authentication/authn-policy/">authentication policy task</a>.</span> When two meshed workloads talk, the proxies use those certificates for mutual TLS: both sides prove who they are, and the traffic is encrypted.</p>
+
+<p>The catch is the default mode, <strong>PERMISSIVE</strong>, which "allows a service to accept both plaintext traffic and mutual TLS traffic at the same time".<span class="note"><a href="https://istio.io/latest/docs/concepts/security/">Security concepts</a>. An unset mode is "treated as PERMISSIVE": <a href="https://istio.io/latest/docs/reference/config/security/peer_authentication/">PeerAuthentication reference</a>.</span> That's deliberate: it lets you onboard services gradually. But it means mesh-to-mesh traffic is encrypted while a client <em>outside</em> the mesh can still walk in over plaintext. The docs warn that by default, "no authentication or authorization checks will be performed for plaintext traffic".<span class="note"><a href="https://istio.io/latest/docs/tasks/security/authentication/mtls-migration/">mTLS migration</a></span></p>
+
+<p>You control this with a <strong>PeerAuthentication</strong> policy. It sets what a workload <em>accepts</em> on incoming connections:</p>
+<table>
+<tr><th>Mode</th><th>Incoming connections</th></tr>
+<tr><td><code>PERMISSIVE</code></td><td>mTLS or plaintext (the default)</td></tr>
+<tr><td><code>STRICT</code></td><td>mTLS only: the client must present a certificate</td></tr>
+<tr><td><code>DISABLE</code></td><td>Not tunneled. Sidecar only; ztunnel ignores it<span class="note">"it is not possible to use the DISABLE mode", <a href="https://istio.io/latest/docs/ambient/usage/l4-policy/">ambient L4 policy</a></span></td></tr>
+<tr><td><code>UNSET</code></td><td>Inherit from the parent policy, otherwise PERMISSIVE</td></tr>
+</table>
+
+<p>A policy's <strong>scope</strong> comes from where you put it. In the root namespace (<code>istio-system</code>) with no selector, it covers the whole mesh. In any other namespace with no selector, it covers that namespace. With a selector, it covers matching workloads. Istio applies the <strong>narrowest</strong> matching policy.<span class="note">Precedence: workload → namespace → mesh. <a href="https://istio.io/latest/docs/concepts/security/#peer-authentication">concepts</a></span> In ambient mode, ztunnel enforces these policies too.<span class="note">"supported by ztunnel": <a href="https://istio.io/latest/docs/ambient/usage/l4-policy/">l4-policy</a></span></p>
+
+<h2>Predict first</h2>
+
+<div class="quiz" data-answer="a" data-why="PERMISSIVE accepts plaintext as well as mTLS. Nothing is rejected yet, and plaintext isn't secretly upgraded either, because the caller has no proxy to do the encrypting.">
+  <p class="q">No PeerAuthentication exists. A pod in an unlabeled namespace (no proxy) calls <code>httpbin.side</code>. What happens?</p>
+  <button data-k="b">Rejected, the mesh requires mTLS</button>
+  <button data-k="c">200, upgraded to mTLS automatically</button>
+  <button data-k="a">200, permissive mode accepts plaintext</button>
+</div>
+
+<h2>Lab · about 25 minutes</h2>
+<p>This uses your <code>istio-testing</code> cluster from Lesson 1, run from inside the <code>istio-1.32.1</code> directory. Commands are adapted from the docs' <a href="https://istio.io/latest/docs/tasks/security/authentication/authn-policy/">authentication policy task</a> and <a href="https://istio.io/latest/docs/ambient/usage/verify-mtls-enabled/">ambient mTLS verification</a>.</p>
+
+<ol class="steps">
+<li><strong>Put a client in each world.</strong> <code>outside</code> has no label, so it's plaintext with no proxy.
+<pre><code>kubectl create namespace outside
+for ns in outside side amb; do kubectl apply -n $ns -f samples/curl/curl.yaml; done
+kubectl get pods -A -l app=curl</code></pre>
+Check the warm-up answer: <code>side</code> should be <code>2/2</code>, and the other two <code>1/1</code>.</li>
+
+<li><strong>Proof, sidecar mode: read the caller's identity off the wire.</strong>
+<pre><code>kubectl exec -n side deploy/curl -c curl -- \
+  curl -s http://httpbin.side:8000/headers | grep -o 'URI=spiffe[^";]*'</code></pre>
+Expect <code>URI=spiffe://cluster.local/ns/side/sa/curl</code>. httpbin echoes the request headers back to you. The server's sidecar added <code>X-Forwarded-Client-Cert</code> after it verified the client's certificate. The docs treat this header as "evidence that mutual TLS is used".</li>
+
+<li><strong>Proof, ambient mode: ask the ztunnel.</strong> ztunnel only works at L4, so it adds no HTTP headers. Its logs are the evidence instead.
+<pre><code>kubectl exec -n amb deploy/curl -- curl -s -o /dev/null -w "%{http_code}\n" http://httpbin.amb:8000/headers
+kubectl logs -n istio-system ds/ztunnel --tail=20 | grep httpbin</code></pre>
+In the log line, find <code>src.identity="spiffe://cluster.local/ns/amb/sa/curl"</code> and <code>dst.identity=".../ns/amb/sa/httpbin"</code>. The docs say to "validate the src.identity and dst.identity values are correct".<span class="note">Your kind cluster has one node, so one ztunnel sees everything. On a real cluster, read the ztunnel on the client's or server's node.</span></li>
+
+<li><strong>Find the open door.</strong>
+<pre><code>for ns in side amb; do
+  kubectl exec -n outside deploy/curl -- \
+    curl -s -o /dev/null -w "outside → httpbin.$ns: %{http_code}\n" http://httpbin.$ns:8000/headers
+done</code></pre>
+Both return <code>200</code>, in plaintext, from a caller with no identity.</li>
+
+<li><strong>Close it, mesh-wide.</strong>
+<pre><code>kubectl apply -f - &lt;&lt;EOF
+apiVersion: security.istio.io/v1
+kind: PeerAuthentication
+metadata:
+  name: default
+  namespace: istio-system
+spec:
+  mtls:
+    mode: STRICT
+EOF</code></pre>
+<span class="note">Root namespace + no selector = mesh-wide. There can be only one mesh-wide policy.</span></li>
+
+<li><strong>Test both sides of the door.</strong> Rerun step 4: both calls should now print <code>000</code>, and kubectl reports a non-zero exit (the docs show <code>exit code 56</code>, connection reset). Then rerun the mesh clients from steps 2 and 3. They still get <code>200</code>, because they present certificates.</li>
+
+<li><strong>Reset for the next lessons.</strong>
+<pre><code>kubectl delete peerauthentication default -n istio-system</code></pre>
+This puts the mesh back to PERMISSIVE, so the <code>outside</code> client works again in later labs.</li>
+</ol>
+
+<h2>Check your model</h2>
+
+<div class="quiz" data-answer="a" data-why="Istio applies the narrowest matching policy: workload, then namespace, then mesh. That's how you exempt one legacy namespace while the rest of the mesh stays STRICT.">
+  <p class="q">The mesh-wide policy is STRICT, but namespace <code>legacy</code> has its own PERMISSIVE policy. Do pods in <code>legacy</code> accept plaintext?</p>
+  <button data-k="b">No, mesh-wide policy always wins</button>
+  <button data-k="a">Yes, the narrowest policy wins</button>
+  <button data-k="c">Only if pods restart first</button>
+</div>
+
+<div class="quiz" data-answer="a" data-why="ztunnel always speaks HBONE, which is mTLS, so the docs say DISABLE “is not possible” in ambient: such policies are ignored.">
+  <p class="q">In ambient mode you apply a PeerAuthentication with mode <code>DISABLE</code>. What happens?</p>
+  <button data-k="b">Traffic switches to plaintext immediately</button>
+  <button data-k="c">ztunnel rejects all incoming connections</button>
+  <button data-k="a">ztunnel ignores the policy entirely</button>
+</div>
+
+<h2>On call: before you flip STRICT in production</h2>
+<p>In step 6 you saw STRICT cut off every plaintext client at once. In production that's an outage. The migration guide's order is: move all clients into the mesh, lock down one namespace at a time, and only then go mesh-wide. Before each step, check which workloads are "still sending plaintext traffic".<span class="note"><a href="https://istio.io/latest/docs/tasks/security/authentication/mtls-migration/">mtls-migration</a></span> Telemetry shows this: Istio's TCP metrics carry a <code>connection_security_policy</code> label, set to <code>mutual_tls</code> for encrypted connections.<span class="note"><a href="https://istio.io/latest/docs/ambient/usage/verify-mtls-enabled/">verify-mtls-enabled</a></span> We'll use that when we get to observability.</p>
+
+<h2>Explain it back</h2>
+<p>Answer from memory, then post your answer to me in chat:</p>
+<details>
+<summary>Your security lead asks, "Is our mesh encrypted?" You're on Istio defaults. What's the honest answer, and how would you prove the encrypted part, in sidecar mode and in ambient mode?</summary>
+<p>Partly. Traffic between two meshed workloads is mTLS, but the default PERMISSIVE mode still accepts plaintext from anything outside the mesh, with no authentication. In sidecar mode, the server's proxy adds <code>X-Forwarded-Client-Cert</code> with the caller's SPIFFE ID. In ambient mode, the ztunnel logs show <code>src.identity</code> and <code>dst.identity</code>. To make it fully true, apply a STRICT PeerAuthentication, after confirming that no legitimate client still sends plaintext.</p>
+</details>
+
+<h2>Read next</h2>
+<p><strong>Primary source:</strong> <a href="https://istio.io/latest/docs/concepts/security/#mutual-tls-authentication">Istio docs: Security concepts</a>. Read the <em>Mutual TLS authentication</em> and <em>Peer authentication</em> sections. They explain the identity and policy model behind today's lab. Then skim <a href="https://istio.io/latest/docs/tasks/security/authentication/mtls-migration/">Mutual TLS Migration</a>: that's the runbook you'll follow at work.</p>
+<p>Everything from this lesson is on one page in the <a href="../reference/mtls.html">mTLS reference</a>.</p>
+
+<p class="ask">Different output from what's described here? A log line you can't read? Ask me. I'm your teacher for this, and those surprises are often where the real learning happens.</p>
+
+<footer>Written for Istio 1.32.1 (December 2026). Next up: authorization. mTLS proves <em>who</em> is calling; next you'll decide <em>who's allowed</em>.</footer>
+
+</main>
+<script src="../assets/quiz.js"></script>
+</body>
+</html>

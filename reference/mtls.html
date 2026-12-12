@@ -1,0 +1,69 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Reference · mTLS</title>
+<link rel="stylesheet" href="../assets/course.css">
+</head>
+<body>
+<main>
+
+<nav class="crumbs">Learn Istio · Reference · from <a href="../lessons/0002-close-the-plaintext-door.html">Lesson 2</a> · <a href="mesh-anatomy.html">Mesh anatomy</a></nav>
+
+<h1>mTLS</h1>
+<p class="subtitle">PeerAuthentication, scope, and how to prove it. Istio 1.32.</p>
+
+<h2>Modes: what a workload accepts</h2>
+<table>
+<tr><th>Mode</th><th>Incoming</th><th>Ambient?</th></tr>
+<tr><td><code>PERMISSIVE</code></td><td>mTLS or plaintext. <strong>Default.</strong></td><td>Yes (default)</td></tr>
+<tr><td><code>STRICT</code></td><td>mTLS only (client cert required)</td><td>Yes, enforced by ztunnel</td></tr>
+<tr><td><code>DISABLE</code></td><td>No mTLS tunnel</td><td><strong>Ignored</strong></td></tr>
+<tr><td><code>UNSET</code></td><td>Inherit from parent, otherwise PERMISSIVE</td><td>Yes</td></tr>
+</table>
+<p>Plaintext accepted under PERMISSIVE gets no authentication or authorization checks by default.</p>
+
+<h2>Scope and precedence</h2>
+<table>
+<tr><th>Scope</th><th>Where</th><th>Selector</th></tr>
+<tr><td>Mesh-wide</td><td>Root namespace (<code>istio-system</code>)</td><td>none</td></tr>
+<tr><td>Namespace</td><td>Any other namespace</td><td>none</td></tr>
+<tr><td>Workload</td><td>Workload's namespace</td><td><code>selector.matchLabels</code></td></tr>
+</table>
+<p><strong>The narrowest scope wins</strong>: workload → namespace → mesh. There's only one mesh-wide policy. If several workload policies match, the oldest wins.</p>
+
+<h2>Mesh-wide STRICT</h2>
+<pre><code>apiVersion: security.istio.io/v1
+kind: PeerAuthentication
+metadata:
+  name: default
+  namespace: istio-system
+spec:
+  mtls:
+    mode: STRICT</code></pre>
+
+<h2>Prove it</h2>
+<table>
+<tr><th>Mode</th><th>Evidence</th><th>Command</th></tr>
+<tr><td>Sidecar</td><td><code>X-Forwarded-Client-Cert</code> header with <code>URI=spiffe://…</code></td><td><code>kubectl exec -n NS deploy/curl -c curl -- curl -s http://httpbin.NS:8000/headers | grep -o 'URI=spiffe[^";]*'</code></td></tr>
+<tr><td>Ambient</td><td>ztunnel log <code>src.identity</code> / <code>dst.identity</code></td><td><code>kubectl logs -n istio-system ds/ztunnel | grep SERVICE</code></td></tr>
+<tr><td>Ambient</td><td>Workload is in the mesh</td><td><code>istioctl ztunnel-config workloads</code> → <code>HBONE</code></td></tr>
+<tr><td>Either</td><td>Metrics label <code>connection_security_policy="mutual_tls"</code></td><td>Prometheus / Kiali (padlock)</td></tr>
+</table>
+<p>Identity format: <code>spiffe://cluster.local/ns/&lt;namespace&gt;/sa/&lt;serviceaccount&gt;</code></p>
+<p>Under STRICT, a plaintext client sees HTTP code <code>000</code> and curl exits with code 56 (connection reset).</p>
+
+<h2>Going STRICT safely</h2>
+<ol>
+<li>Get every client into the mesh (sidecar or ambient).</li>
+<li>Check metrics for anything still sending plaintext.</li>
+<li>Apply STRICT one namespace at a time.</li>
+<li>Then go mesh-wide. Exempt stragglers with a narrower PERMISSIVE policy.</li>
+</ol>
+
+<footer>Sources: <a href="https://istio.io/latest/docs/concepts/security/">security concepts</a> · <a href="https://istio.io/latest/docs/reference/config/security/peer_authentication/">PeerAuthentication reference</a> · <a href="https://istio.io/latest/docs/tasks/security/authentication/authn-policy/">authn policy task</a> · <a href="https://istio.io/latest/docs/tasks/security/authentication/mtls-migration/">mTLS migration</a> · <a href="https://istio.io/latest/docs/ambient/usage/l4-policy/">ambient L4 policy</a> · <a href="https://istio.io/latest/docs/ambient/usage/verify-mtls-enabled/">verify mTLS (ambient)</a></footer>
+
+</main>
+</body>
+</html>
