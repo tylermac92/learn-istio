@@ -29,3 +29,21 @@ The per-node L4 proxy (a DaemonSet) that carries traffic for ambient-mode pods.
 
 **Sidecar injection**:
 A mutating admission webhook adding the `istio-proxy` container to a pod spec at creation time. It's triggered by the `istio-injection=enabled` namespace label.
+
+## Security
+
+**SPIFFE identity**:
+A workload's identity in the mesh, `spiffe://<trust-domain>/ns/<namespace>/sa/<serviceaccount>`, carried in the certificate istiod issues to it.
+_Avoid_: "service name" (identity follows the service account, not the Service)
+
+**PeerAuthentication**:
+The Istio policy that sets which incoming connections a workload accepts: mTLS only, or mTLS and plaintext.
+
+**PERMISSIVE**:
+The default PeerAuthentication mode: a workload accepts both mTLS and plaintext.
+
+**STRICT**:
+A PeerAuthentication mode in which a workload accepts only mTLS. Plaintext clients get a connection reset.
+
+**HBONE**:
+The HTTP CONNECT–based mTLS tunnel that ztunnels use to carry ambient-mode traffic.

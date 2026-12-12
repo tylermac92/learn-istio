@@ -1,0 +1,7 @@
+# mTLS: PERMISSIVE vs STRICT, scoping exceptions, and proving identity
+
+The learner understands that PERMISSIVE means "mTLS between meshed workloads, plaintext still accepted", and that STRICT cuts off non-mesh clients with a connection reset. They can scope an exception narrowly: a PeerAuthentication in the server's namespace with a workload `selector` and `portLevelMtls`, treated as temporary until the client is onboarded. They can also explain why ztunnel adds no `X-Forwarded-Client-Cert`: it's L4 only (HBONE/mTLS), and the header comes from an L7 Envoy ending the connection.
+
+**Evidence**: Finished the Lesson 2 lab. Their first explain-back was a verbatim copy of the lesson's model answer (not evidence). A fresh transfer question answered from memory was correct and went beyond the lesson: checking `istio.io/rev` as well as `istio-injection`, `istioctl x describe pod`, and a client-side DestinationRule with `tls.mode: DISABLE` overriding auto-mTLS.
+
+**Implications**: Ready for AuthorizationPolicy (who's allowed, not just who's calling). Small gap: in Q1 they only checked for a sidecar. In this hybrid cluster the client could also be in ambient mode (check the dataplane-mode label or `istioctl ztunnel-config workloads`). They know DestinationRule exists but haven't been taught it, so introduce it properly when traffic management begins. Also on WSL2: an old kernel blocks ambient (see NOTES.md).
