@@ -1,0 +1,197 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Lesson 3 · Who's allowed</title>
+<link rel="stylesheet" href="../assets/course.css">
+</head>
+<body>
+<main>
+
+<nav class="crumbs">Learn Istio · Lesson 3 · <a href="0002-close-the-plaintext-door.html">← Lesson 2</a> · <a href="../reference/authorization.html">Reference: authorization</a> · <a href="../GLOSSARY.md">Glossary</a></nav>
+
+<h1>Who's allowed</h1>
+<p class="subtitle">AuthorizationPolicy: from "who's calling" to "who may call", and how it fails differently in each mode.</p>
+
+<p>In Lesson 2 you proved every meshed caller carries a SPIFFE identity. That identity is only worth something once you <em>act</em> on it. Your team will soon ask for "only the orders service may call payments". In this lesson you write that rule, watch it work in both modes, and learn the two very different ways a denied request shows up when you're on call.</p>
+
+<div class="win"><b>Today's win</b>: you'll lock httpbin down to a single caller identity in both sidecar and ambient mode. You'll be able to tell a <code>403</code> from a connection reset at a glance, and you'll walk into ambient's L7 trap on purpose so you never fall into it at work.</div>
+
+<h2>Warm-up from Lesson 2</h2>
+
+<div class="quiz" data-answer="c" data-why="PERMISSIVE accepts plaintext, and a plaintext caller has no certificate, so it has no SPIFFE identity at all. Keep that in mind for this lesson.">
+  <p class="q">The mesh is PERMISSIVE. A pod outside the mesh calls <code>httpbin.side</code>. What identity does the server see?</p>
+  <button data-k="a">Its namespace's default service account</button>
+  <button data-k="b">A temporary identity from istiod</button>
+  <button data-k="c">None, plaintext carries no certificate</button>
+</div>
+
+<h2>The idea</h2>
+
+<p>An <strong>AuthorizationPolicy</strong> attaches to workloads in the same way a PeerAuthentication does: a <code>selector</code> picks the pods, and no selector means the whole namespace. It has an <strong>action</strong> and <strong>rules</strong>. A rule matches on <code>from</code> (who: principals, namespaces, IPs), <code>to</code> (what: ports, plus HTTP methods and paths), and <code>when</code> (conditions).<span class="note"><a href="https://istio.io/latest/docs/reference/config/security/authorization-policy/">AuthorizationPolicy reference</a></span></p>
+
+<p>Three facts carry most of the weight:</p>
+<ol>
+<li><strong>No policy means allow.</strong> "For workloads without authorization policies applied, Istio allows all requests."<span class="note"><a href="https://istio.io/latest/docs/concepts/security/#authorization">Security concepts: authorization</a></span></li>
+<li><strong>One ALLOW policy flips the default to deny.</strong> Once any ALLOW policy applies to a workload, anything it doesn't match is denied.</li>
+<li><strong>DENY beats ALLOW.</strong> Policies are evaluated in order: CUSTOM, then DENY, then ALLOW.</li>
+</ol>
+
+<p>A rule's <code>principals</code> are SPIFFE identities without the <code>spiffe://</code> prefix, for example <code>cluster.local/ns/side/sa/curl</code>. That field "requires mTLS enabled". A plaintext caller has no principal, so it can't match.</p>
+
+<p><strong>Who enforces it?</strong> In sidecar mode, the server's Envoy checks every request and can match anything, up to and including HTTP paths. In ambient mode, ztunnel enforces the policy, but only the L4 parts: principals, namespaces, IPs and ports. "The ztunnel cannot enforce L7 policies."<span class="note"><a href="https://istio.io/latest/docs/ambient/usage/l4-policy/">Ambient L4 policy</a></span> Keep that sentence in mind for step 6.</p>
+
+<div class="quiz" data-answer="a" data-why="DENY policies are evaluated before ALLOW. A DENY match ends the decision.">
+  <p class="q">A workload has an ALLOW policy for <code>sa/curl</code> <em>and</em> a DENY policy for <code>sa/curl</code>. curl calls it. What happens?</p>
+  <button data-k="a">Denied, DENY is checked first</button>
+  <button data-k="b">Allowed, ALLOW is more specific</button>
+  <button data-k="c">Allowed, the newest policy wins</button>
+</div>
+
+<h2>Lab · about 25 minutes</h2>
+<p>Use the same <code>istio-testing</code> cluster, still PERMISSIVE from the end of Lesson 2. Check with <code>kubectl get peerauthentication -A</code>: it should list nothing. On WSL, if ambient pods hang in <code>ContainerCreating</code>, run <code>sudo modprobe xt_connmark</code> first.</p>
+
+<ol class="steps">
+<li><strong>Add an intruder.</strong> You need a second <em>meshed</em> caller in the same namespace with a different identity. A namespace-based rule couldn't tell it apart from curl; only its principal can.
+<pre><code>for ns in side amb; do
+  kubectl create serviceaccount intruder -n $ns
+  kubectl run intruder -n $ns --image=docker.io/curlimages/curl:8.16.0 \
+    --overrides='{"spec":{"serviceAccountName":"intruder"}}' --command -- sleep infinity
+done
+kubectl get pods -n side -l run=intruder</code></pre>
+It should show <code>2/2</code>, because it was injected at creation.</li>
+
+<li><strong>Build a probe and take a baseline.</strong> Paste this function into your shell. It calls each httpbin from three callers: curl, intruder, and the plaintext client in <code>outside</code>.
+<pre><code>probe() {
+  for ns in side amb; do
+    for c in "$ns deploy/curl" "$ns pod/intruder" "outside deploy/curl"; do
+      set -- $c
+      printf '%-8s %-14s → httpbin.%s: ' $1 $2 $ns
+      kubectl exec -n $1 $2 -- curl -s -o /dev/null -w '%{http_code}\n' \
+        http://httpbin.$ns:8000/headers 2&gt;/dev/null
+    done
+  done
+}
+probe</code></pre>
+Every line should end in <code>200</code>. No policies exist yet, so everything is allowed.</li>
+
+<li><strong>Allow only curl.</strong> Apply the same policy to both namespaces.
+<pre><code>for ns in side amb; do
+kubectl apply -f - &lt;&lt;EOF
+apiVersion: security.istio.io/v1
+kind: AuthorizationPolicy
+metadata:
+  name: httpbin-allow-curl
+  namespace: $ns
+spec:
+  selector:
+    matchLabels:
+      app: httpbin
+  action: ALLOW
+  rules:
+  - from:
+    - source:
+        principals: ["cluster.local/ns/$ns/sa/curl"]
+EOF
+done</code></pre></li>
+</ol>
+
+<div class="quiz" data-answer="b" data-why="ztunnel works at L4. It has no HTTP response to send, so a denied connection is simply closed: curl prints 000 and exits with code 56, the same symptom you saw under STRICT in Lesson 2.">
+  <p class="q">Predict: what does <code>pod/intruder</code> in the <strong>amb</strong> namespace get now?</p>
+  <button data-k="a">HTTP 403, RBAC access denied</button>
+  <button data-k="b">Connection reset, no HTTP response</button>
+  <button data-k="c">200, same namespace is trusted</button>
+</div>
+
+<ol class="steps" start="4">
+<li><strong>Run the probe again.</strong>
+<pre><code>probe</code></pre>
+You should see:
+<pre><code><span class="out">side     deploy/curl    → httpbin.side: 200
+side     pod/intruder   → httpbin.side: 403
+outside  deploy/curl    → httpbin.side: 403
+amb      deploy/curl    → httpbin.amb: 200
+amb      pod/intruder   → httpbin.amb: 000
+outside  deploy/curl    → httpbin.amb: 000</span></code></pre>
+Note the <code>outside</code> rows. Even under PERMISSIVE, the plaintext client is denied, because it has no principal that could match the ALLOW rule.</li>
+
+<li><strong>Read the denial in each mode.</strong>
+<pre><code>kubectl exec -n side pod/intruder -- curl -s http://httpbin.side:8000/headers; echo
+kubectl exec -n amb  pod/intruder -- curl -sS http://httpbin.amb:8000/headers</code></pre>
+In <code>side</code>, Envoy answers in HTTP: <code>RBAC: access denied</code>. In <code>amb</code>, there's no HTTP answer at all, only a curl connection error. Then go looking for the ambient denial on the server side:
+<pre><code>kubectl logs -n istio-system ds/ztunnel --tail=30 | grep -i intruder</code></pre>
+<span class="note">I couldn't confirm ztunnel's exact denial log format from the docs. Tell me what you find.</span></li>
+
+<li><strong>Spring the L7 trap.</strong> Tighten both policies to GET requests only:
+<pre><code>for ns in side amb; do
+kubectl apply -f - &lt;&lt;EOF
+apiVersion: security.istio.io/v1
+kind: AuthorizationPolicy
+metadata:
+  name: httpbin-allow-curl
+  namespace: $ns
+spec:
+  selector:
+    matchLabels:
+      app: httpbin
+  action: ALLOW
+  rules:
+  - from:
+    - source:
+        principals: ["cluster.local/ns/$ns/sa/curl"]
+    to:
+    - operation:
+        methods: ["GET"]
+EOF
+done
+probe</code></pre>
+Predict before you look: what happens to <code>amb deploy/curl</code>, which is the correct identity making a GET?</li>
+
+<li><strong>Clean up.</strong>
+<pre><code>kubectl delete authorizationpolicy httpbin-allow-curl -n side
+kubectl delete authorizationpolicy httpbin-allow-curl -n amb</code></pre>
+Keep the intruder pods. They'll be useful again.</li>
+</ol>
+
+<h2>Check your model</h2>
+
+<div class="quiz" data-answer="a" data-why="The mesh is PERMISSIVE, so plaintext gets in, and a plaintext caller has no principal for the DENY rule to match. The docs warn that permissive mode “can allow plaintext traffic that bypasses policy”. An ALLOW list fails closed; a DENY list fails open. That's why authorization and STRICT mTLS belong together.">
+  <p class="q">The mesh is PERMISSIVE. You add a DENY policy for principal <code>cluster.local/ns/batch/sa/scraper</code>. A plaintext client from outside the mesh calls the workload. What happens?</p>
+  <button data-k="b">Denied, DENY blocks all plaintext</button>
+  <button data-k="a">Allowed, plaintext has no principal</button>
+  <button data-k="c">Denied, unauthenticated calls are rejected</button>
+</div>
+
+<div class="quiz" data-answer="c" data-why="An ALLOW policy with no rules never matches, so everything in the namespace is denied. This is the docs' “allow-nothing” policy, the usual starting point for default-deny.">
+  <p class="q">You apply an AuthorizationPolicy with an empty <code>spec: {}</code> in namespace <code>shop</code>. What's the effect?</p>
+  <button data-k="a">Allows every request into shop</button>
+  <button data-k="b">Ignored since it lacks rules</button>
+  <button data-k="c">Denies every request into shop</button>
+</div>
+
+<h2>On call: read the symptom</h2>
+<table>
+<tr><th>Caller sees</th><th>Likely cause</th><th>First look</th></tr>
+<tr><td><code>403</code> + <code>RBAC: access denied</code></td><td>An Envoy (sidecar, gateway or waypoint) denied the request by policy</td><td><code>istioctl x authz check POD.NS</code></td></tr>
+<tr><td>Connection reset (<code>000</code>, exit 56)</td><td>ztunnel denied it by policy, <em>or</em> STRICT mTLS rejected a plaintext client (Lesson 2)</td><td>Is the caller meshed? Then check the policies on the target, and the ztunnel logs</td></tr>
+<tr><td>Correct identity still reset, ambient only</td><td>An L7 field (<code>methods</code>, <code>paths</code>) in a ztunnel-enforced ALLOW policy</td><td>Move the L7 rule to a waypoint</td></tr>
+</table>
+<p>For deeper Envoy debugging, turn on RBAC logs with <code>istioctl proxy-config log deploy/httpbin --level "rbac:debug"</code>. Denials show up as <code>enforced denied, matched policy …</code>.<span class="note"><a href="https://istio.io/latest/docs/ops/common-problems/security-issues/">Security problems</a></span></p>
+
+<h2>Explain it back</h2>
+<p>Answer in chat, from memory. This time there's no model answer on the page:</p>
+<blockquote><p>An app developer asks you: "Why did the <em>same</em> policy give a 403 in <code>side</code> but a connection reset in <code>amb</code>, and why did adding <code>methods: ["GET"]</code> lock out even the allowed caller in <code>amb</code>, but not in <code>side</code>?"</p></blockquote>
+
+<h2>Read next</h2>
+<p><strong>Primary source:</strong> <a href="https://istio.io/latest/docs/concepts/security/#authorization">Istio docs: Security concepts, Authorization</a>. It covers the evaluation order, allow-nothing and deny-all, and the exact rule semantics. Then read <a href="https://istio.io/latest/docs/ambient/usage/l4-policy/">Ambient L4 policy</a>, whose table of what ztunnel does with L7 rules explains step 6.</p>
+<p>Everything from this lesson is on one page in the <a href="../reference/authorization.html">authorization reference</a>.</p>
+
+<p class="ask">Surprised by a probe result, or found the ztunnel denial log? Bring it to me. Unexpected output is the best material we've got.</p>
+
+<footer>Written for Istio 1.32.1 (December 2026). Next up: waypoints, giving ambient mode its L7 back.</footer>
+
+</main>
+<script src="../assets/quiz.js"></script>
+</body>
+</html>

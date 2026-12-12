@@ -26,6 +26,12 @@ Current Istio release when this was written: **1.32.1** (2 Dec 2026). Supported 
   Hands-on STRICT and PERMISSIVE behaviour (the X-Forwarded-Client-Cert proof), and the safe order for going STRICT. Use for: the production rollout runbook.
 - [Istio docs: Ambient L4 policy](https://istio.io/latest/docs/ambient/usage/l4-policy/) and [Verify mTLS in ambient](https://istio.io/latest/docs/ambient/usage/verify-mtls-enabled/)
   What ztunnel enforces (no DISABLE), plus ztunnel logs and metrics for proof. Use for: ambient security questions.
+- [Istio docs: AuthorizationPolicy reference](https://istio.io/latest/docs/reference/config/security/authorization-policy/)
+  Every field, the decision order, and principal formats. Use for: writing and reviewing authz policies.
+- [Istio docs: HTTP authorization task](https://istio.io/latest/docs/tasks/security/authorization/authz-http/) and [TCP authorization task](https://istio.io/latest/docs/tasks/security/authorization/authz-tcp/)
+  Hands-on allow-nothing, then incremental ALLOW. Use for: a default-deny rollout pattern.
+- [Istio docs: Security problems](https://istio.io/latest/docs/ops/common-problems/security-issues/)
+  Authz troubleshooting: `istioctl x authz check` and RBAC debug logs. Use for: on-call.
 - [Istio docs: Debugging Envoy and istiod](https://istio.io/latest/docs/ops/diagnostic-tools/proxy-cmd/)
   `istioctl proxy-status` and `proxy-config`. Use for: on-call debugging.
 - [Istio news / release notes](https://istio.io/latest/news/)
