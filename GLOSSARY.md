@@ -1,0 +1,31 @@
+# Istio Glossary
+
+The canonical terms for this workspace. A term is added only once the learner has used it correctly.
+
+## Architecture
+
+**Control plane**:
+The part of the mesh that configures the proxies. In Istio it is a single binary, **istiod**.
+
+**istiod**:
+Istio's control plane: service discovery, configuration and certificate management for every proxy.
+_Avoid_: Pilot, Citadel (older, separate components merged into istiod)
+
+**Data plane**:
+The proxies that sit in the path of service-to-service traffic.
+
+## Data-plane modes
+
+**Sidecar mode**:
+A data-plane mode in which an Envoy proxy container (`istio-proxy`) is injected into each pod when the pod is created.
+_Avoid_: "classic mode"
+
+**Ambient mode**:
+A data-plane mode with no proxy in the pod: a per-node **ztunnel** handles L4, and an optional waypoint handles L7.
+_Avoid_: "sidecar-less" (it's a description, not the name)
+
+**ztunnel**:
+The per-node L4 proxy (a DaemonSet) that carries traffic for ambient-mode pods.
+
+**Sidecar injection**:
+A mutating admission webhook adding the `istio-proxy` container to a pod spec at creation time. It's triggered by the `istio-injection=enabled` namespace label.
