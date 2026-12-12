@@ -4,4 +4,4 @@ The learner can explain why sidecar mode needs a pod restart to join (the inject
 
 **Evidence**: Finished the Lesson 1 lab on kind (Istio 1.32.1, ambient profile, one namespace in each mode) and wrote a correct explain-back without prompting.
 
-**Implications**: Don't re-teach the control plane vs data plane split or join mechanics. Not yet covered: that sidecars must also be restarted on every Istio upgrade, waypoints and L7 in ambient, and HBONE in any depth. Their kind cluster `istio-testing` is ready for Lesson 2 (mTLS).
+**Implications**: Don't re-teach the control plane vs data plane split or join mechanics. They also reasoned, unprompted, that after an istiod upgrade sidecars keep running the old proxy until restarted (so `proxy-status` shows mixed versions). Not yet covered: waypoints and L7 in ambient, HBONE in any depth, and upgrade procedure (revisions, canary upgrades). Their kind cluster `istio-testing` is ready for Lesson 2 (mTLS).
