@@ -121,7 +121,11 @@ Note the <code>outside</code> rows. Even under PERMISSIVE, the plaintext client 
 kubectl exec -n amb  pod/intruder -- curl -sS http://httpbin.amb:8000/headers</code></pre>
 In <code>side</code>, Envoy answers in HTTP: <code>RBAC: access denied</code>. In <code>amb</code>, there's no HTTP answer at all, only a curl connection error. Then go looking for the ambient denial on the server side:
 <pre><code>kubectl logs -n istio-system ds/ztunnel --tail=30 | grep -i intruder</code></pre>
-<span class="note">I couldn't confirm ztunnel's exact denial log format from the docs. Tell me what you find.</span></li>
+Each denied call logs two <code>error</code> lines (trimmed here; from the learner's run on 1.32.1):
+<pre><code><span class="out">direction="inbound"  … src.identity=".../sa/intruder" … error="connection closed due to policy rejection: allow policies exist, but none allowed"
+direction="outbound" … src.identity=".../sa/intruder" … error="http status: 401 Unauthorized"</span></code></pre>
+The <strong>inbound</strong> line is the decision, made by the destination's ztunnel. The <strong>outbound</strong> line is the caller's ztunnel seeing its HBONE <code>CONNECT</code> refused with a 401. Both are your proof, and the 401 never reaches the app.
+<span class="note">On one kind node, one ztunnel logs both lines. On a real cluster they're on different nodes, and <code>ds/ztunnel</code> reads only <em>one</em> pod. Find the right one with <code>kubectl get pod -o wide</code>, then <code>kubectl logs -n istio-system ztunnel-xxxxx</code>.</span></li>
 
 <li><strong>Spring the L7 trap.</strong> Tighten both policies to GET requests only:
 <pre><code>for ns in side amb; do

@@ -71,7 +71,13 @@ spec:
 <pre><code>istioctl x authz check POD.NS                               <span class="out"># policies applied to a sidecar</span>
 istioctl proxy-config log deploy/APP --level "rbac:debug"   <span class="out"># then: enforced denied, matched policy …</span>
 istioctl admin log --level authorization:debug              <span class="out"># istiod: found N DENY actions, …</span>
-kubectl logs -n istio-system ds/ztunnel | grep CALLER       <span class="out"># ambient (check the node running the pod)</span></code></pre>
+kubectl logs -n istio-system ZTUNNEL_POD | grep CALLER     <span class="out"># ambient: the ztunnel on the right node (ds/ picks one pod)</span></code></pre>
+
+<table>
+<tr><th>ztunnel log line</th><th>Logged by</th><th>Means</th></tr>
+<tr><td><code>direction="inbound" … error="connection closed due to policy rejection: allow policies exist, but none allowed"</code></td><td>Destination node's ztunnel</td><td>The policy decision: an ALLOW exists, and the caller didn't match it</td></tr>
+<tr><td><code>direction="outbound" … error="http status: 401 Unauthorized"</code></td><td>Caller node's ztunnel</td><td>Its HBONE CONNECT was refused; the caller sees a reset</td></tr>
+</table>
 
 <footer>Sources: <a href="https://istio.io/latest/docs/concepts/security/#authorization">security concepts</a> · <a href="https://istio.io/latest/docs/reference/config/security/authorization-policy/">AuthorizationPolicy reference</a> · <a href="https://istio.io/latest/docs/ambient/usage/l4-policy/">ambient L4 policy</a> · <a href="https://istio.io/latest/docs/tasks/security/authorization/authz-http/">HTTP authz task</a> · <a href="https://istio.io/latest/docs/ops/common-problems/security-issues/">security problems</a></footer>
 
