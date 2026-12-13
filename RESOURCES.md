@@ -32,6 +32,10 @@ Current Istio release when this was written: **1.32.1** (2 Dec 2026). Supported 
   Hands-on allow-nothing, then incremental ALLOW. Use for: a default-deny rollout pattern.
 - [Istio docs: Security problems](https://istio.io/latest/docs/ops/common-problems/security-issues/)
   Authz troubleshooting: `istioctl x authz check` and RBAC debug logs. Use for: on-call.
+- [Istio docs: Configure waypoint proxies](https://istio.io/latest/docs/ambient/usage/waypoint/) and [Use Layer 7 features](https://istio.io/latest/docs/ambient/usage/l7-features/)
+  Deploying and enrolling waypoints, `waypoint-for`, `targetRefs` attachment, and the cases where traffic bypasses a waypoint. Use for: every ambient L7 feature (policy, traffic shifting).
+- [Istio docs: Ambient getting started, enforce authorization policies](https://istio.io/latest/docs/ambient/getting-started/enforce-auth-policies/)
+  The two-layer pattern: an L7 policy on the waypoint, plus an L4 policy that allows the waypoint's identity. Use for: a worked example on Bookinfo.
 - [Istio docs: Debugging Envoy and istiod](https://istio.io/latest/docs/ops/diagnostic-tools/proxy-cmd/)
   `istioctl proxy-status` and `proxy-config`. Use for: on-call debugging.
 - [Istio news / release notes](https://istio.io/latest/news/)

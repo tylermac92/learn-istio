@@ -1,0 +1,73 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Reference · Waypoints</title>
+<link rel="stylesheet" href="../assets/course.css">
+</head>
+<body>
+<main>
+
+<nav class="crumbs">Learn Istio · Reference · from <a href="../lessons/0004-give-ambient-its-l7-back.html">Lesson 4</a> · <a href="authorization.html">Authorization</a> · <a href="mesh-anatomy.html">Mesh anatomy</a></nav>
+
+<h1>Waypoints</h1>
+<p class="subtitle">The opt-in L7 proxy of ambient mode. Istio 1.32.</p>
+
+<h2>Path</h2>
+<pre><code><span class="out">client → ztunnel ══HBONE══▶ waypoint (Envoy) ══HBONE══▶ ztunnel → server</span></code></pre>
+<p>A waypoint is a <code>Gateway</code> (<code>gatewayClassName: istio-waypoint</code>, listener <code>mesh</code>, port 15008, HBONE) running as its own Deployment. It needs the Gateway API CRDs.</p>
+
+<h2>Commands</h2>
+<pre><code>kubectl get crd gateways.gateway.networking.k8s.io &amp;&gt; /dev/null || \
+  kubectl apply --server-side -f https://github.com/kubernetes-sigs/gateway-api/releases/download/v1.7.0/experimental-install.yaml
+istioctl waypoint apply -n NS --enroll-namespace --wait   <span class="out"># default name: waypoint</span>
+istioctl waypoint apply -n NS --name W --for workload     <span class="out"># service | workload | all | none</span>
+istioctl waypoint list -n NS
+istioctl waypoint status -n NS
+istioctl waypoint generate -n NS                          <span class="out"># print the Gateway YAML</span>
+istioctl waypoint delete -n NS W
+kubectl get gtw -n NS                                     <span class="out"># PROGRAMMED True</span>
+istioctl ztunnel-config service                           <span class="out"># WAYPOINT column: who routes via what</span></code></pre>
+
+<h2>Labels</h2>
+<table>
+<tr><th>Label</th><th>On</th><th>Meaning</th></tr>
+<tr><td><code>istio.io/use-waypoint=W</code></td><td>Namespace, Service or pod</td><td>Send this traffic through waypoint W. Without it, the waypoint is idle.</td></tr>
+<tr><td><code>istio.io/waypoint-for</code></td><td>The waypoint Gateway</td><td><code>service</code> (default): Service traffic only. <code>workload</code>: pod-IP traffic. <code>all</code>, <code>none</code>.</td></tr>
+<tr><td><code>istio.io/use-waypoint-namespace</code></td><td>With <code>use-waypoint</code></td><td>The waypoint is in another namespace.</td></tr>
+<tr><td><code>istio.io/ingress-use-waypoint=true</code></td><td>Service</td><td>Make ingress gateway traffic go through the waypoint as well.</td></tr>
+</table>
+
+<h2>Attaching policy</h2>
+<pre><code>spec:
+  targetRefs:                      <span class="out"># enforced by the waypoint (L7 OK)</span>
+  - kind: Service                  <span class="out"># or kind: Gateway, group: gateway.networking.k8s.io, name: W</span>
+    group: ""
+    name: httpbin</code></pre>
+<table>
+<tr><th>Policy uses</th><th>Enforced by</th><th>L7 fields</th></tr>
+<tr><td><code>targetRefs</code> → Service or Gateway</td><td>Waypoint</td><td>Work, for traffic that reaches the waypoint</td></tr>
+<tr><td><code>selector</code> (or none)</td><td>Destination ztunnel</td><td>Lesson 3 trap: ALLOW locks everyone out, DENY blocks nothing</td></tr>
+</table>
+
+<h2>Identity</h2>
+<p>"Waypoint proxies do not impersonate the identity of the source workload." The destination ztunnel sees <code>cluster.local/ns/NS/sa/W</code>. So:</p>
+<ul>
+<li>Existing L4 ALLOW policies must list the waypoint, or every call fails once the waypoint is enrolled.</li>
+<li>The two-layer pattern: an L7 policy on the waypoint says who may do what. An L4 policy on the workload allows <em>only</em> the waypoint, which makes bypassing the waypoint fail closed.</li>
+</ul>
+
+<h2>Bypasses</h2>
+<ul>
+<li>Pod-IP traffic skips a <code>waypoint-for: service</code> waypoint.</li>
+<li>"Traffic can bypass the waypoint, and its Layer 7 policies, when the waypoint does not exist or has no address."</li>
+<li>Ingress gateway traffic skips it unless <code>ingress-use-waypoint</code> is set.</li>
+<li>Plaintext from outside the mesh: not covered by the docs; see Lesson 4, step 5.</li>
+</ul>
+
+<footer>Sources: <a href="https://istio.io/latest/docs/ambient/usage/waypoint/">configure waypoints</a> · <a href="https://istio.io/latest/docs/ambient/usage/l7-features/">L7 features</a> · <a href="https://istio.io/latest/docs/ambient/usage/l4-policy/">ambient L4 policy</a> · <a href="https://istio.io/latest/docs/ambient/getting-started/enforce-auth-policies/">enforce authorization policies</a>. istioctl subcommands checked against the 1.32.1 binary.</footer>
+
+</main>
+</body>
+</html>

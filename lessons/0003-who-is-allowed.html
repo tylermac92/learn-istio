@@ -179,7 +179,7 @@ Keep the intruder pods. They'll be useful again.</li>
 <tr><th>Caller sees</th><th>Likely cause</th><th>First look</th></tr>
 <tr><td><code>403</code> + <code>RBAC: access denied</code></td><td>An Envoy (sidecar, gateway or waypoint) denied the request by policy</td><td><code>istioctl x authz check POD.NS</code></td></tr>
 <tr><td>Connection reset (<code>000</code>, exit 56)</td><td>ztunnel denied it by policy, <em>or</em> STRICT mTLS rejected a plaintext client (Lesson 2)</td><td>Is the caller meshed? Then check the policies on the target, and the ztunnel logs</td></tr>
-<tr><td>Correct identity still reset, ambient only</td><td>An L7 field (<code>methods</code>, <code>paths</code>) in a ztunnel-enforced ALLOW policy</td><td>Move the L7 rule to a waypoint</td></tr>
+<tr><td>Correct identity still reset, ambient only</td><td>An L7 field (<code>methods</code>, <code>paths</code>) in a ztunnel-enforced ALLOW policy</td><td>Move the L7 rule to a <a href="0004-give-ambient-its-l7-back.html">waypoint</a></td></tr>
 </table>
 <p>For deeper Envoy debugging, turn on RBAC logs with <code>istioctl proxy-config log deploy/httpbin --level "rbac:debug"</code>. Denials show up as <code>enforced denied, matched policy …</code>.<span class="note"><a href="https://istio.io/latest/docs/ops/common-problems/security-issues/">Security problems</a></span></p>
 
@@ -193,7 +193,7 @@ Keep the intruder pods. They'll be useful again.</li>
 
 <p class="ask">Surprised by a probe result, or found the ztunnel denial log? Bring it to me. Unexpected output is the best material we've got.</p>
 
-<footer>Written for Istio 1.32.1 (December 2026). Next up: waypoints, giving ambient mode its L7 back.</footer>
+<footer>Written for Istio 1.32.1 (December 2026). Next: <a href="0004-give-ambient-its-l7-back.html">Lesson 4 · Give ambient its L7 back</a>.</footer>
 
 </main>
 <script src="../assets/quiz.js"></script>

@@ -1,0 +1,207 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Lesson 4 · Give ambient its L7 back</title>
+<link rel="stylesheet" href="../assets/course.css">
+</head>
+<body>
+<main>
+
+<nav class="crumbs">Learn Istio · Lesson 4 · <a href="0003-who-is-allowed.html">← Lesson 3</a> · <a href="../reference/waypoints.html">Reference: waypoints</a> · <a href="../reference/authorization.html">Reference: authorization</a> · <a href="../GLOSSARY.md">Glossary</a></nav>
+
+<h1>Give ambient its L7 back</h1>
+<p class="subtitle">Waypoints: an Envoy you opt into per namespace, and the identity change it brings with it.</p>
+
+<p>In Lesson 3, <code>methods: ["GET"]</code> worked in sidecar mode and locked everyone out in ambient mode, because ztunnel can't read HTTP. Every L7 feature on your mission list works the same way: retries, canary traffic splits, per-path rules. In ambient mode you get them by adding a <strong>waypoint</strong>. Whether that extra piece is worth it is a big part of your team's sidecar-or-ambient decision, so today you run one.</p>
+
+<div class="win"><b>Today's win</b>: you'll make the GET-only rule from Lesson 3 work in ambient mode. Then you'll hit the waypoint's identity trap on purpose and fix it in a way that also forces all traffic through the waypoint.</div>
+
+<h2>Warm-up from Lesson 3</h2>
+
+<div class="quiz" data-answer="b" data-why="ztunnel skips L7 fields. A DENY policy whose only rule is skipped matches nothing, so it fails open, silently. That's the trap this lesson fixes.">
+  <p class="q">In ambient mode with no waypoint, a DENY policy with only <code>methods: ["DELETE"]</code> does what?</p>
+  <button data-k="a">Blocks every request to the workload</button>
+  <button data-k="b">Blocks nothing, the rule is skipped</button>
+  <button data-k="c">Blocks DELETE requests as you intended</button>
+</div>
+
+<h2>The idea</h2>
+
+<p>A <strong>waypoint</strong> is an ordinary Envoy proxy running as its own Deployment, usually one per namespace. It isn't in any pod. ztunnel still carries every connection over HBONE, but for a destination that uses a waypoint, it sends the connection to the waypoint first. The waypoint applies L7 policy and routing, then forwards to the real pod.<span class="note"><a href="https://istio.io/latest/docs/ambient/usage/waypoint/">Configure waypoint proxies</a></span></p>
+
+<pre><code><span class="out">no waypoint:   curl → ztunnel ══HBONE══▶ ztunnel → httpbin
+with waypoint: curl → ztunnel ══HBONE══▶ waypoint (Envoy, L7) ══HBONE══▶ ztunnel → httpbin</span></code></pre>
+
+<p>Three things control it:</p>
+<ol>
+<li><strong>It's a Kubernetes Gateway API resource.</strong> A waypoint is a <code>Gateway</code> with <code>gatewayClassName: istio-waypoint</code>, so the Gateway API CRDs must be installed. Lesson 1 skipped them.</li>
+<li><strong>A label opts traffic in.</strong> Creating a waypoint changes nothing by itself. Traffic uses it once the namespace or Service carries <code>istio.io/use-waypoint=&lt;name&gt;</code>. By default a waypoint only handles traffic sent to a <em>Service</em> (<code>istio.io/waypoint-for: service</code>). Traffic sent straight to a pod IP skips it.</li>
+<li><strong>Policies attach with <code>targetRefs</code>, not <code>selector</code>.</strong> A policy that targets the Service (or the waypoint Gateway) is enforced by the waypoint. A policy with a <code>selector</code> is still a workload policy, so in ambient mode ztunnel still enforces it, and Lesson 3's L7 trap still applies to it.<span class="note"><a href="https://istio.io/latest/docs/ambient/usage/l7-features/">Use Layer 7 features</a>: "A policy attached to a waypoint is only enforced for traffic that actually reaches the waypoint."</span></li>
+</ol>
+
+<p>One more fact sets up step 5: "Waypoint proxies do not impersonate the identity of the source workload."<span class="note"><a href="https://istio.io/latest/docs/ambient/usage/l4-policy/">Ambient L4 policy</a></span> After the hop, the destination's ztunnel sees the <em>waypoint</em> as the caller, not curl.</p>
+
+<div class="quiz" data-answer="c" data-why="The waypoint enforces only policies attached to it through targetRefs. A selector policy is still evaluated by ztunnel at L4, which skips the methods field, so the step 6 lockout from Lesson 3 happens again.">
+  <p class="q">You add a waypoint to <code>amb</code>, then reapply Lesson 3's GET-only policy unchanged, with its <code>selector</code>. Result?</p>
+  <button data-k="a">The waypoint enforces GET as intended</button>
+  <button data-k="b">Both proxies enforce it, GET passes</button>
+  <button data-k="c">ztunnel still enforces it, everyone's locked</button>
+</div>
+
+<h2>Lab · about 25 minutes</h2>
+<p>Use the same <code>istio-testing</code> cluster. Start from Lesson 3's end state: no AuthorizationPolicies (<code>kubectl get authorizationpolicy -A</code> lists nothing), no PeerAuthentication, and the <code>intruder</code> pods still running. On WSL, run <code>sudo modprobe xt_connmark</code> first if ambient pods hang.</p>
+
+<ol class="steps">
+<li><strong>Install the Gateway API CRDs</strong> if they're missing. This is the command from the Istio getting-started guide.
+<pre><code>kubectl get crd gateways.gateway.networking.k8s.io &amp;&gt; /dev/null || \
+  kubectl apply --server-side -f https://github.com/kubernetes-sigs/gateway-api/releases/download/v1.7.0/experimental-install.yaml</code></pre></li>
+
+<li><strong>Deploy a waypoint and enroll the namespace.</strong>
+<pre><code>istioctl waypoint apply -n amb --enroll-namespace --wait
+kubectl get gtw -n amb                         <span class="out"># waypoint, PROGRAMMED True</span>
+kubectl get pods -n amb                        <span class="out"># a new waypoint-… pod</span>
+kubectl get ns amb -L istio.io/use-waypoint    <span class="out"># waypoint</span>
+istioctl ztunnel-config service | grep -E 'NAMESPACE|httpbin'</code></pre>
+The last command is the proof that ztunnel will route through it: <code>httpbin</code> in <code>amb</code> should show <code>waypoint</code> in the WAYPOINT column. <code>httpbin.side</code> shows none, because sidecars don't use waypoints.<span class="note"><code>istioctl waypoint generate -n amb</code> prints the Gateway it created: <code>gatewayClassName: istio-waypoint</code>, one listener on port 15008, protocol HBONE.</span></li>
+
+<li><strong>A new probe and a baseline.</strong> This one sends both GET and POST, to <code>/anything</code>, which accepts any method.
+<pre><code>probe4() {
+  for c in "amb deploy/curl GET" "amb deploy/curl POST" "amb pod/intruder GET" "outside deploy/curl GET"; do
+    set -- $c
+    printf '%-8s %-14s %-4s → httpbin.amb: ' $1 $2 $3
+    kubectl exec -n $1 $2 -- curl -s -o /dev/null -w '%{http_code}\n' \
+      -X $3 http://httpbin.amb:8000/anything 2&gt;/dev/null
+  done
+}
+probe4</code></pre>
+Every line should be <code>200</code>. There are still no policies.</li>
+
+<li><strong>The GET-only rule, attached to the waypoint.</strong> It's Lesson 3's policy with <code>selector</code> swapped for <code>targetRefs</code>, which points it at the httpbin Service.
+<pre><code>kubectl apply -f - &lt;&lt;EOF
+apiVersion: security.istio.io/v1
+kind: AuthorizationPolicy
+metadata:
+  name: httpbin-l7
+  namespace: amb
+spec:
+  targetRefs:
+  - kind: Service
+    group: ""
+    name: httpbin
+  action: ALLOW
+  rules:
+  - from:
+    - source:
+        principals: ["cluster.local/ns/amb/sa/curl"]
+    to:
+    - operation:
+        methods: ["GET"]
+EOF</code></pre></li>
+</ol>
+
+<div class="quiz" data-answer="a" data-why="The intruder's request now reaches an Envoy, the waypoint, which can answer in HTTP. Denials from an Envoy look the same as in sidecar mode: a 403 with RBAC: access denied.">
+  <p class="q">Predict: what does <code>pod/intruder</code> get now, compared with Lesson 3's connection reset?</p>
+  <button data-k="a">HTTP 403, from the waypoint</button>
+  <button data-k="b">Connection reset, ztunnel still decides</button>
+  <button data-k="c">200, waypoints ignore principals entirely</button>
+</div>
+
+<ol class="steps" start="5">
+<li><strong>Run the probe.</strong>
+<pre><code>probe4</code></pre>
+Expected:
+<pre><code><span class="out">amb      deploy/curl    GET  → httpbin.amb: 200
+amb      deploy/curl    POST → httpbin.amb: 403
+amb      pod/intruder   GET  → httpbin.amb: 403
+outside  deploy/curl    GET  → httpbin.amb: ???</span></code></pre>
+The first three rows are what Lesson 3 couldn't do in ambient mode: the right caller with GET passes, and everything else gets an HTTP 403. Check the body with <code>kubectl exec -n amb pod/intruder -- curl -s http://httpbin.amb:8000/anything</code>, which should be <code>RBAC: access denied</code>.
+<p>The <strong>outside</strong> row is an experiment. That client isn't in the mesh, so it sends plaintext straight to the pod, and its own node's ztunnel never sees the call. I couldn't find in the docs whether the destination ztunnel then routes it through the waypoint. If you see <code>403</code>, it went through the waypoint and was denied. If you see <code>200</code>, it <em>bypassed</em> the waypoint and its policy. Write down what you get. Step 7 closes the bypass either way.</p></li>
+
+<li><strong>Add a "defense in depth" L4 policy and spring the trap.</strong> A teammate says: "Let's also lock httpbin down at L4, so only curl's identity can reach the pod at all." It sounds sensible. It's Lesson 3's selector policy, which ztunnel enforces:
+<pre><code>kubectl apply -f - &lt;&lt;EOF
+apiVersion: security.istio.io/v1
+kind: AuthorizationPolicy
+metadata:
+  name: httpbin-l4
+  namespace: amb
+spec:
+  selector:
+    matchLabels:
+      app: httpbin
+  action: ALLOW
+  rules:
+  - from:
+    - source:
+        principals: ["cluster.local/ns/amb/sa/curl"]
+EOF
+probe4</code></pre>
+Predict the <code>curl GET</code> row before you look. Then read the destination ztunnel's log:
+<pre><code>kubectl logs -n istio-system ds/ztunnel --tail=20 | grep 'policy rejection'</code></pre>
+Look at <code>src.identity</code> on the rejected lines. Bring me the status code curl got and that log line. I expect an error from the waypoint, probably a 5xx, but I couldn't confirm the exact code.</li>
+</ol>
+
+<div class="quiz" data-answer="b" data-why="After the hop, the destination ztunnel sees the waypoint's identity, cluster.local/ns/amb/sa/waypoint, not curl's. The L4 ALLOW policy lists only curl, so ztunnel rejects the waypoint. The waypoint can't reach httpbin, so even the allowed caller fails.">
+  <p class="q">Why does even curl's GET fail after step 6?</p>
+  <button data-k="a">The two ALLOW policies cancel each other</button>
+  <button data-k="b">ztunnel sees the waypoint's identity, not curl's</button>
+  <button data-k="c">The waypoint drops the caller's certificate entirely</button>
+</div>
+
+<ol class="steps" start="7">
+<li><strong>Fix it the right way: allow the waypoint, and only the waypoint.</strong> The Istio getting-started guide does the same thing and adds <code>sa/waypoint</code> to its ztunnel policy. Replace curl with the waypoint in the L4 policy:
+<pre><code>kubectl patch authorizationpolicy httpbin-l4 -n amb --type=json -p='[
+  {"op":"replace","path":"/spec/rules/0/from/0/source/principals",
+   "value":["cluster.local/ns/amb/sa/waypoint"]}]'
+probe4</code></pre>
+Now the two layers split the work. The waypoint decides <em>who may do what</em> at L7. ztunnel makes sure nothing reaches httpbin <em>except through the waypoint</em>. The <code>outside</code> row should now be denied whichever way it routes: <code>403</code> if it goes through the waypoint, or a reset (<code>000</code>) if it tries to go around it. That's the bypass from step 5, closed.</li>
+
+<li><strong>Clean up the policies, keep the waypoint.</strong> Traffic shifting in ambient mode needs it too.
+<pre><code>kubectl delete authorizationpolicy httpbin-l7 httpbin-l4 -n amb</code></pre></li>
+</ol>
+
+<h2>Check your model</h2>
+
+<div class="quiz" data-answer="c" data-why="By default a waypoint is for Service traffic (istio.io/waypoint-for: service). A call to a pod IP skips it, so the L7 policy on the waypoint never runs. An L4 policy that allows only the waypoint's identity turns that skip into a denial.">
+  <p class="q">A job calls httpbin's <strong>pod IP</strong> directly, not the Service. Does the waypoint's GET-only rule apply?</p>
+  <button data-k="a">Yes, waypoints capture all pod traffic</button>
+  <button data-k="b">Yes, ztunnel copies the waypoint's rules</button>
+  <button data-k="c">No, default waypoints handle Service traffic</button>
+</div>
+
+<div class="quiz" data-answer="a" data-why="Creating a Gateway only deploys the proxy. Traffic uses it once a namespace or Service is labeled istio.io/use-waypoint. --enroll-namespace adds that label for you.">
+  <p class="q">You ran <code>istioctl waypoint apply -n shop</code> without <code>--enroll-namespace</code>. What changes for shop's traffic?</p>
+  <button data-k="a">Nothing, no use-waypoint label exists yet</button>
+  <button data-k="b">All shop traffic now uses it</button>
+  <button data-k="c">Only new pods start using it</button>
+</div>
+
+<h2>On call: waypoint symptoms</h2>
+<table>
+<tr><th>Symptom</th><th>Likely cause</th><th>First look</th></tr>
+<tr><td>L7 policy has no effect in ambient</td><td>No waypoint, a waypoint without the <code>use-waypoint</code> label, a policy with <code>selector</code> instead of <code>targetRefs</code>, or a caller using the pod IP</td><td><code>istioctl ztunnel-config service</code> WAYPOINT column; the policy's attachment</td></tr>
+<tr><td>Everything to a service fails right after a waypoint is added</td><td>An existing L4 ALLOW policy doesn't list the waypoint's identity</td><td>ztunnel <code>policy rejection</code> lines with <code>src.identity=…/sa/waypoint</code></td></tr>
+<tr><td><code>403 RBAC: access denied</code> in an ambient namespace</td><td>The waypoint denied it at L7</td><td>Policies with <code>targetRefs</code> to the Service or Gateway</td></tr>
+</table>
+
+<h2>For the sidecar-or-ambient decision</h2>
+<p>Write down what you saw today. With sidecars, L7 policy just works on every pod, at the cost of a proxy and a restart for every pod. With ambient mode, L4 security is free, and L7 is opt-in per namespace or service. That opt-in costs another Deployment to run, an extra hop, and an identity change that your L4 policies have to allow for. Neither is "better". It depends on how many of your services actually need L7.</p>
+
+<h2>Explain it back</h2>
+<p>Answer in chat, from memory:</p>
+<blockquote><p>Your team lead asks: "If we go ambient, what do we have to add to get the GET-only rule that sidecars gave us for free? And what's the one thing that will break the day we add it, if we already have L4 policies?"</p></blockquote>
+<p>Please also send me what you saw for the <code>outside</code> row in step 5, and curl's status code plus the ztunnel log line from step 6.</p>
+
+<h2>Read next</h2>
+<p><strong>Primary source:</strong> <a href="https://istio.io/latest/docs/ambient/usage/waypoint/">Istio docs: Configure waypoint proxies</a>. It covers <code>waypoint-for</code>, enrolling a namespace or a single Service, and cross-namespace waypoints. Then read the <a href="https://istio.io/latest/docs/ambient/getting-started/enforce-auth-policies/">ambient getting-started: enforce authorization policies</a>, which uses today's two-layer pattern on Bookinfo.</p>
+<p>Today's commands and traps are on one page: the <a href="../reference/waypoints.html">waypoints reference</a>.</p>
+
+<p class="ask">Something didn't match, or you want to know why ztunnel and the waypoint are split like this? Ask me. That's the conversation that settles the mode decision.</p>
+
+<footer>Written for Istio 1.32.1 (December 2026). Next up: traffic shifting, a canary rollout in both modes.</footer>
+
+</main>
+<script src="../assets/quiz.js"></script>
+</body>
+</html>
