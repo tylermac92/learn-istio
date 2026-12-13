@@ -47,3 +47,12 @@ A PeerAuthentication mode in which a workload accepts only mTLS. Plaintext clien
 
 **HBONE**:
 The HTTP CONNECT–based mTLS tunnel that ztunnels use to carry ambient-mode traffic.
+
+## Authorization
+
+**AuthorizationPolicy**:
+The Istio policy that decides which callers may reach a workload, by identity (principal), namespace, IP or port, and at L7 by method or path. Actions are evaluated CUSTOM, then DENY, then ALLOW. Once any ALLOW policy applies to a workload, everything it doesn't match is denied.
+_Avoid_: "RBAC policy" (an older name; "RBAC" survives only in Envoy's 403 message)
+
+**Fail closed**:
+When a policy can't be evaluated or doesn't match, the request is denied. Example: an ALLOW policy whose L7 rule ztunnel skips. Its opposite, **fail open**, lets the request through, for example a DENY policy that a plaintext caller doesn't match.
