@@ -130,7 +130,7 @@ The counts vary from run to run, but the expected shape is:
 outside  → helloworld.side  ~25 version: v1 ~25 version: v2
 amb      → helloworld.amb   ~45 version: v1  ~5 version: v2
 outside  → helloworld.amb   ~25 version: v1 ~25 version: v2</span></code></pre>
-If an <code>amb</code> row is still even, check that the waypoint is still enrolled: <code>istioctl ztunnel-config service | grep helloworld</code> should show <code>waypoint</code>.<span class="note">I couldn't run this lab myself. The outside-to-amb row depends on the waypoint bypass you observed in Lesson 4, so tell me what you see.</span></li>
+If an <code>amb</code> row is still even, check that the waypoint is still enrolled: <code>istioctl ztunnel-config service | grep helloworld</code> should show <code>waypoint</code>.<span class="note">The learner's run on 1.32.1: 42/8, 26/24, 44/6, 26/24. With 50 calls, anywhere from 3 to 8 hits on v2 is normal noise around 10%.</span></li>
 
 <li><strong>Find the Envoy that holds the route.</strong>
 <pre><code>istioctl proxy-config routes deploy/curl -n side | grep -i helloworld     <span class="out"># the client's sidecar</span>
@@ -180,7 +180,6 @@ Watch the outside rows. They stay roughly 50/50 the whole time. A "full rollback
 <h2>Explain it back</h2>
 <p>Answer in chat, from memory:</p>
 <blockquote><p>A developer says: "We rolled back to 100% v1 ten minutes ago, but our error dashboard still shows some v2 traffic." Walk them through how you'd find which callers are still reaching v2 and why, once for a sidecar namespace and once for an ambient namespace.</p></blockquote>
-<p>Please also send me your step 4 <code>tallyall</code> output, especially the outside → amb row.</p>
 
 <h2>Read next</h2>
 <p><strong>Primary source:</strong> <a href="https://istio.io/latest/docs/tasks/traffic-management/traffic-shifting/">Istio docs: Traffic shifting</a>. Read the Gateway API tab, which does today's split on Bookinfo's reviews service. Then read the traffic routing section of <a href="https://istio.io/latest/docs/ambient/usage/l7-features/">Use Layer 7 features</a> for what ambient mode supports and at what maturity.</p>
