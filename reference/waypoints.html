@@ -62,7 +62,7 @@ istioctl ztunnel-config service                           <span class="out"># WA
 <ul>
 <li>Pod-IP traffic skips a <code>waypoint-for: service</code> waypoint.</li>
 <li>"Traffic can bypass the waypoint, and its Layer 7 policies, when the waypoint does not exist or has no address."</li>
-<li>Ingress gateway traffic skips it unless <code>ingress-use-waypoint</code> is set.</li>
+<li>Ingress gateway traffic skips it unless <code>ingress-use-waypoint</code> is set (see <a href="ingress.html">ingress</a>).</li>
 <li><strong>Plaintext from outside the mesh goes around the waypoint</strong> under PERMISSIVE: it went straight to the pod and got a 200 despite an L7 ALLOW policy (seen on 1.32.1; not in the docs). Close it with STRICT, or an L4 policy that allows only the waypoint.</li>
 </ul>
 

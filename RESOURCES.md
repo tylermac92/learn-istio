@@ -40,6 +40,8 @@ Current Istio release when this was written: **1.32.1** (2 Dec 2026). Supported 
   Weighted routing with both the Gateway API (HTTPRoute with a Service `parentRef`) and VirtualService. Use for: canary rollouts.
 - [Istio docs: Gateway API](https://istio.io/latest/docs/tasks/traffic-management/ingress/gateway-api/)
   Ingress with Gateway API, plus its "mesh traffic" section on pointing a `parentRef` at a Service. Use for: ingress, and choosing between the Gateway API and the classic API.
+- [Gateway API docs](https://gateway-api.sigs.k8s.io/)
+  The upstream spec: `allowedRoutes`, cross-namespace `parentRefs`, and the route status conditions (Accepted, ResolvedRefs) that Istio's docs don't explain. Use for: route debugging and shared-gateway governance.
 - [Istio docs: Debugging Envoy and istiod](https://istio.io/latest/docs/ops/diagnostic-tools/proxy-cmd/)
   `istioctl proxy-status` and `proxy-config`. Use for: on-call debugging.
 - [Istio news / release notes](https://istio.io/latest/news/)

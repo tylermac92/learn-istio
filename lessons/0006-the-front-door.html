@@ -1,0 +1,213 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Lesson 6 · The front door</title>
+<link rel="stylesheet" href="../assets/course.css">
+</head>
+<body>
+<main>
+
+<nav class="crumbs">Learn Istio · Lesson 6 · <a href="0005-canary-by-weight.html">← Lesson 5</a> · <a href="../reference/ingress.html">Reference: ingress</a> · <a href="../reference/waypoints.html">Reference: waypoints</a> · <a href="../GLOSSARY.md">Glossary</a></nav>
+
+<h1>The front door</h1>
+<p class="subtitle">An ingress gateway you own as the platform team, routes that app teams attach to it, and the one label that decides whether ambient-mode security applies to traffic coming in through it.</p>
+
+<p>So far every caller has been inside the cluster. Real users arrive through an <strong>ingress gateway</strong>. As platform owner you'll run it. App teams will want to publish their own routes on it without filing a ticket each time. On call, you'll be asked "why is my route 404ing?" and "why did our policy not block that request from outside?" Today you set up that split of responsibilities and answer both questions.</p>
+
+<div class="win"><b>Today's win</b>: you'll stand up a shared ingress gateway that only approved namespaces can publish routes on, and expose helloworld from both modes through it. You'll also catch ingress traffic skipping an ambient waypoint's policy, and close that gap.</div>
+
+<h2>Warm-up from Lesson 5</h2>
+
+<div class="quiz" data-answer="a" data-why="ztunnel can't read HTTP, so ambient routing and L7 policy live in the destination's waypoint. Anything that doesn't pass through the waypoint gets neither. Today you find another caller that, by default, doesn't pass through it.">
+  <p class="q">In ambient mode, which proxy applied your 90/10 HTTPRoute?</p>
+  <button data-k="a">The destination service's waypoint</button>
+  <button data-k="b">The caller's node ztunnel</button>
+  <button data-k="c">The destination's node ztunnel</button>
+</div>
+
+<h2>The idea</h2>
+
+<p><strong>An ingress gateway is a Gateway API <code>Gateway</code> with <code>gatewayClassName: istio</code>.</strong> It's the same kind of resource as your waypoint, with a different class. When you create one, Istio automatically deploys an Envoy Deployment and Service for it, "named <code>&lt;Gateway name&gt;-&lt;GatewayClass name&gt;</code>". Yours will be <code>edge-istio</code>. The Service is a LoadBalancer by default. On kind, you switch it to ClusterIP and use port-forward instead.<span class="note"><a href="https://istio.io/latest/docs/tasks/traffic-management/ingress/gateway-api/">Gateway API task</a>; <a href="https://istio.io/latest/docs/ambient/getting-started/deploy-sample-app/">ambient getting started</a> for the annotation and port-forward.</span></p>
+
+<p><strong>Ownership is split across two resources.</strong></p>
+<ul>
+<li>The platform team owns the <code>Gateway</code>: its ports, its TLS, and <em>which namespaces may attach routes</em> (<code>allowedRoutes</code>).</li>
+<li>Each app team owns an <code>HTTPRoute</code> in its own namespace, with <code>parentRefs</code> pointing at the shared Gateway.</li>
+</ul>
+<p>It's the same HTTPRoute kind as Lesson 5. The only difference is that its parent is a Gateway instead of a Service.</p>
+
+<pre><code><span class="out">user → edge-istio (Envoy, ns ingress) ══mTLS══▶ helloworld.side   (its sidecar enforces policy)
+                                      ══HBONE══▶ helloworld.amb    (skips the waypoint by default!)</span></code></pre>
+
+<p><strong>The gateway is a mesh workload with its own identity.</strong> Policies on your apps see it as <code>cluster.local/ns/ingress/sa/edge-istio</code>, not as the end user. The ambient getting-started guide's policy allows <code>sa/bookinfo-gateway-istio</code> for this reason.</p>
+
+<p><strong>And the ambient catch:</strong> "By default, ingress-originated traffic will not use the destination service waypoint, even when <code>istio.io/use-waypoint</code> is set." To send it through the waypoint, set <code>istio.io/ingress-use-waypoint=true</code> on the Service or the namespace.<span class="note"><a href="https://istio.io/latest/docs/ambient/usage/waypoint/">Configure waypoint proxies</a>, ingress section. The namespace-wide label is supported from 1.25.</span></p>
+
+<div class="quiz" data-answer="c" data-why="The waypoint's L7 policy only applies to traffic that reaches the waypoint, and by default ingress traffic goes straight to the pod. In sidecar mode there's no such gap: the destination's own sidecar sees every inbound request.">
+  <p class="q">amb's helloworld has a waypoint with a policy allowing only <code>sa/curl</code>. A user calls it through the ingress gateway. Result, by default?</p>
+  <button data-k="a">403, the waypoint rejects the gateway</button>
+  <button data-k="b">Reset, ztunnel enforces the waypoint's policy</button>
+  <button data-k="c">200, ingress traffic skips the waypoint</button>
+</div>
+
+<h2>Lab · about 30 minutes</h2>
+<p>Use the same <code>istio-testing</code> cluster, with helloworld v1 and v2 in <code>side</code> and <code>amb</code>, the <code>amb</code> waypoint, no HTTPRoutes and no AuthorizationPolicies. On WSL, run <code>sudo modprobe xt_connmark</code> first if ambient pods hang. You'll need <strong>two terminals</strong>.</p>
+
+<ol class="steps">
+<li><strong>Platform team: the shared gateway.</strong> Only namespaces labeled <code>edge-access=true</code> may attach routes.
+<pre><code>kubectl create namespace ingress
+kubectl apply -f - &lt;&lt;EOF
+apiVersion: gateway.networking.k8s.io/v1
+kind: Gateway
+metadata:
+  name: edge
+  namespace: ingress
+  annotations:
+    networking.istio.io/service-type: ClusterIP
+spec:
+  gatewayClassName: istio
+  listeners:
+  - name: http
+    port: 80
+    protocol: HTTP
+    allowedRoutes:
+      namespaces:
+        from: Selector
+        selector:
+          matchLabels:
+            edge-access: "true"
+EOF
+kubectl wait -n ingress --for=condition=programmed gateways.gateway.networking.k8s.io edge
+kubectl get deploy,svc -n ingress                                         <span class="out"># edge-istio</span>
+kubectl get pod -n ingress -o jsonpath='{.items[0].spec.serviceAccountName}'; echo   <span class="out"># its identity</span></code></pre>
+Leave the <code>ingress</code> namespace unlabeled. The gateway is already an Envoy, so it needs neither a sidecar nor ztunnel.<span class="note">The <code>networking.istio.io/service-type</code> annotation is the one the ambient getting-started guide uses. The docs' own example uses <code>from: All</code>. <code>from: Selector</code> is the Gateway API's way to limit which namespaces may attach.</span></li>
+
+<li><strong>Open the door.</strong> In your <em>second</em> terminal, leave this running:
+<pre><code>kubectl port-forward -n ingress svc/edge-istio 8080:80</code></pre></li>
+
+<li><strong>App team in <code>side</code>: publish a route, before getting permission.</strong>
+<pre><code>for ns in side amb; do
+kubectl apply -f - &lt;&lt;EOF
+apiVersion: gateway.networking.k8s.io/v1
+kind: HTTPRoute
+metadata:
+  name: hello-edge
+  namespace: $ns
+spec:
+  parentRefs:
+  - name: edge
+    namespace: ingress
+  hostnames: ["$ns.hello.test"]
+  rules:
+  - matches:
+    - path: { type: PathPrefix, value: /hello }
+    backendRefs:
+    - name: helloworld
+      port: 5000
+EOF
+done
+curl -s -o /dev/null -w '%{http_code}\n' -H 'Host: side.hello.test' localhost:8080/hello</code></pre>
+You should get <code>404</code>: the gateway has no route for that host. Now ask the route itself why:
+<pre><code>kubectl get httproute hello-edge -n side \
+  -o jsonpath='{range .status.parents[*].conditions[*]}{.type}={.status} {.reason}{"\n"}{end}'</code></pre>
+Look for <code>Accepted=False</code>.<span class="note">The Istio docs don't show route status. In the Gateway API spec, a route that a listener doesn't allow gets the reason <code>NotAllowedByListeners</code>. Tell me what yours says.</span> That status field is the first thing to check when an app team says their route 404s.</li>
+
+<li><strong>Platform team: grant access.</strong>
+<pre><code>kubectl label namespace side edge-access=true
+kubectl label namespace amb  edge-access=true
+hit() { for h in side amb; do printf '%-5s ' $h; curl -s -o /dev/null -w '%{http_code}\n' -H "Host: $h.hello.test" localhost:8080/hello; done; }
+hit
+curl -s -H 'Host: amb.hello.test' localhost:8080/hello</code></pre>
+Both should return <code>200</code>, and the last command prints <code>Hello version: …</code>. Routes are re-evaluated when the label changes. You don't need to re-apply them.</li>
+
+<li><strong>Lock helloworld down to in-mesh curl, the Lesson 3 and 4 way.</strong> In <code>side</code>, the policy uses <code>selector</code>, enforced by the sidecar. In <code>amb</code>, it uses <code>targetRefs</code>, enforced by the waypoint.
+<pre><code>for ns in side amb; do
+  if [ $ns = side ]; then attach='selector: {matchLabels: {app: helloworld}}'
+  else attach='targetRefs: [{kind: Service, group: "", name: helloworld}]'; fi
+kubectl apply -f - &lt;&lt;EOF
+apiVersion: security.istio.io/v1
+kind: AuthorizationPolicy
+metadata:
+  name: hello-callers
+  namespace: $ns
+spec:
+  $attach
+  action: ALLOW
+  rules:
+  - from:
+    - source:
+        principals: ["cluster.local/ns/$ns/sa/curl"]
+EOF
+done
+hit</code></pre>
+Predict before you look, using the quiz above. You should see <code>side 403</code> and <code>amb 200</code>. The gateway isn't <code>sa/curl</code>, so the sidecar denies it. In <code>amb</code>, the waypoint, the only thing enforcing this policy, never saw the request.</li>
+
+<li><strong>Send ingress through the waypoint.</strong>
+<pre><code>kubectl label service helloworld -n amb istio.io/ingress-use-waypoint=true
+hit</code></pre>
+Now <code>amb</code> also returns <code>403</code>. The policy works because the request goes through the waypoint. It's denied because the policy doesn't list the gateway yet.</li>
+
+<li><strong>Allow the front door.</strong> Add the gateway's identity to both policies:
+<pre><code>for ns in side amb; do
+  kubectl patch authorizationpolicy hello-callers -n $ns --type=json -p='[
+    {"op":"add","path":"/spec/rules/0/from/0/source/principals/-",
+     "value":"cluster.local/ns/ingress/sa/edge-istio"}]'
+done
+hit</code></pre>
+Both return <code>200</code> again. Users get in through the gateway, in-mesh curl still works, and the intruder pods from Lesson 3 are still locked out. Check that with <code>kubectl exec -n amb pod/intruder -- curl -s -o /dev/null -w '%{http_code}\n' http://helloworld.amb:5000/hello</code>, which should return <code>403</code>.</li>
+
+<li><strong>Clean up the policies. Keep the gateway and routes.</strong> The observability lesson will send traffic through them.
+<pre><code>kubectl delete authorizationpolicy hello-callers -n side
+kubectl delete authorizationpolicy hello-callers -n amb</code></pre>
+You can stop the port-forward now and restart it next time.</li>
+</ol>
+
+<h2>Check your model</h2>
+
+<div class="quiz" data-answer="b" data-why="The listener's allowedRoutes decides which namespaces may attach. A route from a namespace without the label is never attached, so the gateway has no route for that host and returns 404. The route's status.parents conditions tell you so.">
+  <p class="q">A team in <code>payments</code> applies a correct HTTPRoute to <code>edge</code> and gets <code>404</code>. Most likely cause?</p>
+  <button data-k="a">The gateway pod needs a restart</button>
+  <button data-k="b">The namespace lacks the edge-access label</button>
+  <button data-k="c">HTTPRoutes can't cross namespaces at all</button>
+</div>
+
+<div class="quiz" data-answer="a" data-why="The destination's sidecar sees every inbound request, whoever sent it, so policy on it always applies to ingress traffic. The gap is ambient-only: waypoint policy applies to ingress traffic only with istio.io/ingress-use-waypoint.">
+  <p class="q">Does sidecar mode need anything like <code>ingress-use-waypoint</code> to enforce policy on ingress traffic?</p>
+  <button data-k="a">No, the destination sidecar sees every request</button>
+  <button data-k="b">Yes, an ingress label on every namespace</button>
+  <button data-k="c">Yes, the gateway needs its own sidecar</button>
+</div>
+
+<h2>On call: the front door</h2>
+<table>
+<tr><th>Symptom</th><th>Likely cause</th><th>First look</th></tr>
+<tr><td><code>404</code> from the gateway for a new app</td><td>The route wasn't accepted (namespace not allowed, wrong <code>parentRefs</code>), or the host or path doesn't match</td><td><code>kubectl get httproute NAME -n NS -o yaml</code>: <code>status.parents</code></td></tr>
+<tr><td><code>403 RBAC: access denied</code> only through the gateway</td><td>The app's policy doesn't allow the gateway's identity</td><td>Add <code>cluster.local/ns/ingress/sa/edge-istio</code></td></tr>
+<tr><td>An ambient L7 policy blocks in-mesh callers but not users</td><td>Ingress skips the waypoint</td><td><code>istio.io/ingress-use-waypoint=true</code> on the Service or namespace</td></tr>
+<tr><td>Gateway <code>ADDRESS</code> pending on kind</td><td>A LoadBalancer Service with no load balancer</td><td>The <code>networking.istio.io/service-type: ClusterIP</code> annotation, plus port-forward</td></tr>
+</table>
+
+<h2>For the sidecar-or-ambient decision</h2>
+<p>Add a third item to your ambient list, after "needs a waypoint for L7" and "L4 policies must allow the waypoint": <em>ingress traffic skips the waypoint unless you label for it.</em> The docs note the cost of turning it on: "Layer 7 processing at both the ingress gateway and the waypoint", so policy, latency and metrics for both hops. A safe platform default is to set <code>ingress-use-waypoint</code> on every namespace whose waypoint enforces security. In sidecar mode, none of these three needs any action.</p>
+
+<p><em>Not covered today:</em> TLS on the listener (HTTPS with a certificate) and exposing the gateway with a real load balancer. Both are covered in the Gateway API task, and both are worth a session before production.</p>
+
+<h2>Explain it back</h2>
+<p>Answer in chat, from memory:</p>
+<blockquote><p>A security reviewer asks: "If an app team writes an AuthorizationPolicy saying only <code>orders</code> may call <code>payments</code>, are requests from the internet blocked?" Answer for a sidecar namespace and for an ambient namespace with a waypoint, and say what the platform team should standardize so that the answer is the same in both.</p></blockquote>
+<p>Please also send me what the route status said in step 3.</p>
+
+<h2>Read next</h2>
+<p><strong>Primary source:</strong> <a href="https://istio.io/latest/docs/tasks/traffic-management/ingress/gateway-api/">Istio docs: Kubernetes Gateway API</a>. It covers the gateway in its own namespace, cross-namespace routes, automated deployment and its naming, and how to customize the generated Deployment and Service. Then read the ingress section of <a href="https://istio.io/latest/docs/ambient/usage/waypoint/">Configure waypoint proxies</a>.</p>
+<p>Today's resources, labels and traps are on one page: the <a href="../reference/ingress.html">ingress reference</a>.</p>
+
+<p class="ask">Want to know how TLS termination works here, or how to run one gateway per team instead of a shared one? Ask me. Both are platform decisions you'll face.</p>
+
+<footer>Written for Istio 1.32.1 (December 2026). Next up: observability, seeing all of this in metrics and traces.</footer>
+
+</main>
+<script src="../assets/quiz.js"></script>
+</body>
+</html>

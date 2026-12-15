@@ -1,0 +1,65 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Reference · Ingress</title>
+<link rel="stylesheet" href="../assets/course.css">
+</head>
+<body>
+<main>
+
+<nav class="crumbs">Learn Istio · Reference · from <a href="../lessons/0006-the-front-door.html">Lesson 6</a> · <a href="traffic-shifting.html">Traffic shifting</a> · <a href="waypoints.html">Waypoints</a> · <a href="authorization.html">Authorization</a></nav>
+
+<h1>Ingress</h1>
+<p class="subtitle">A shared Gateway API ingress gateway, owned by the platform team. Istio 1.32.</p>
+
+<h2>Gateway (platform team)</h2>
+<pre><code>apiVersion: gateway.networking.k8s.io/v1
+kind: Gateway
+metadata:
+  name: edge
+  namespace: ingress
+  annotations:
+    networking.istio.io/service-type: ClusterIP   <span class="out"># default LoadBalancer; ClusterIP for kind</span>
+spec:
+  gatewayClassName: istio                         <span class="out"># waypoints use istio-waypoint</span>
+  listeners:
+  - name: http
+    port: 80
+    protocol: HTTP
+    allowedRoutes:
+      namespaces:
+        from: Selector                            <span class="out"># or All | Same (the default)</span>
+        selector: { matchLabels: { edge-access: "true" } }</code></pre>
+<p>Istio deploys a Deployment and Service named <code>&lt;Gateway&gt;-&lt;class&gt;</code>, here <code>edge-istio</code>. Its identity is <code>cluster.local/ns/ingress/sa/edge-istio</code>.</p>
+
+<h2>HTTPRoute (app team)</h2>
+<pre><code>spec:
+  parentRefs: [{ name: edge, namespace: ingress }]   <span class="out"># a Gateway, not a Service = ingress route</span>
+  hostnames: ["app.example.com"]
+  rules:
+  - matches: [{ path: { type: PathPrefix, value: /hello } }]
+    backendRefs: [{ name: helloworld, port: 5000 }]   <span class="out"># weights work here too</span></code></pre>
+
+<h2>Commands</h2>
+<pre><code>kubectl wait -n ingress --for=condition=programmed gateways.gateway.networking.k8s.io edge
+kubectl get gtw -n ingress                                   <span class="out"># ADDRESS, PROGRAMMED</span>
+kubectl port-forward -n ingress svc/edge-istio 8080:80
+curl -H 'Host: app.example.com' localhost:8080/hello
+kubectl get httproute NAME -n NS -o yaml                     <span class="out"># status.parents[].conditions: Accepted, ResolvedRefs</span></code></pre>
+
+<h2>Policy on ingress traffic</h2>
+<table>
+<tr><th></th><th>Sidecar mode</th><th>Ambient mode, with a waypoint</th></tr>
+<tr><td>Who sees the request</td><td>The destination's sidecar, always</td><td>The destination's ztunnel. The waypoint sees it only if the Service or namespace has <code>istio.io/ingress-use-waypoint=true</code></td></tr>
+<tr><td>L7 policy (<code>targetRefs</code>) applies</td><td>n/a (<code>selector</code> on the sidecar)</td><td>Only with <code>ingress-use-waypoint</code></td></tr>
+<tr><td>To let users in</td><td colspan="2">Allow the gateway's identity: <code>cluster.local/ns/ingress/sa/edge-istio</code></td></tr>
+</table>
+<p>With <code>ingress-use-waypoint</code>, a request gets L7 processing twice, at the gateway and at the waypoint. Account for that in policies, latency and metrics.</p>
+
+<footer>Sources: <a href="https://istio.io/latest/docs/tasks/traffic-management/ingress/gateway-api/">Gateway API task</a> · <a href="https://istio.io/latest/docs/ambient/getting-started/deploy-sample-app/">ambient: deploy the app</a> · <a href="https://istio.io/latest/docs/ambient/usage/waypoint/">configure waypoints</a> · <a href="https://gateway-api.sigs.k8s.io/">Gateway API</a> (allowedRoutes, route status).</footer>
+
+</main>
+</body>
+</html>
