@@ -1,0 +1,170 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Lesson 8 · Change the engine in flight</title>
+<link rel="stylesheet" href="../assets/course.css">
+</head>
+<body>
+<main>
+
+<nav class="crumbs">Learn Istio · Lesson 8 · <a href="0007-read-the-mesh.html">← Lesson 7</a> · <a href="../reference/upgrades.html">Reference: upgrades</a> · <a href="../reference/mesh-anatomy.html">Reference: mesh anatomy</a> · <a href="../GLOSSARY.md">Glossary</a></nav>
+
+<h1>Change the engine in flight</h1>
+<p class="subtitle">Canary upgrades with revisions and tags: run two control planes side by side, move workloads across, and roll back with one command. Plus what's different when ztunnel is the thing you're upgrading.</p>
+
+<p>Istio releases a minor version roughly every quarter, and each one is supported for only a few months. 1.30 reaches end of life on 16 December 2026. Security patches arrive in between: the 2 December 2026 security bulletin affected 1.32.0 and most of 1.31. As platform owner, you'll upgrade the mesh several times a year, with production traffic flowing through it. This lesson is the runbook.<span class="note"><a href="https://istio.io/latest/news/">Istio news</a>, December 2026. <a href="https://istio.io/latest/docs/releases/supported-releases/">Supported releases</a>.</span></p>
+
+<div class="win"><b>Today's win</b>: you'll upgrade a live mesh from <strong>1.31.5 to 1.32.1</strong> while a client keeps calling, with the old and new control planes running side by side. You'll roll back and forward again, then retire the old version. All of it happens in a throwaway cluster, so your <code>istio-testing</code> lab is untouched.</div>
+
+<h2>Warm-up from Lesson 1</h2>
+
+<div class="quiz" data-answer="a" data-why="You worked this out in Lesson 1: the proxy is a container in the pod, fixed at creation. Upgrading istiod changes what new pods get. Running pods keep their old proxy until they're restarted. Today you'll use that on purpose.">
+  <p class="q">You upgrade istiod. What happens to sidecars that are already running?</p>
+  <button data-k="a">They keep the old proxy until restarted</button>
+  <button data-k="b">istiod hot-swaps the proxy binary inside them</button>
+  <button data-k="c">istiod restarts them one at a time</button>
+</div>
+
+<h2>The idea</h2>
+
+<p><strong>Two ways to upgrade.</strong></p>
+<ul>
+<li>An <em>in-place</em> upgrade (<code>istioctl upgrade</code>) replaces the control plane, and "traffic disruption may occur."</li>
+<li>A <strong>canary</strong> upgrade installs the new version as a second control plane, a <strong>revision</strong>, next to the old one, so you can move workloads across gradually. The docs call it the recommended method.<span class="note"><a href="https://istio.io/latest/docs/setup/upgrade/canary/">Canary upgrades</a>; <a href="https://istio.io/latest/docs/setup/upgrade/in-place/">in-place upgrades</a>.</span></li>
+</ul>
+<p>A revision name can't contain dots, so the usual convention is the version with dashes: <code>1-32-1</code>.</p>
+
+<p><strong>Revision tags put a stable name in front of a revision.</strong> If namespaces were labeled <code>istio.io/rev=1-31-5</code>, every upgrade would mean relabeling every namespace. Instead, label them with a tag, <code>istio.io/rev=prod</code>, and point the tag at a revision. Upgrading becomes "move the tag, restart the pods", and rolling back is "move it back, restart the pods". The ambient upgrade guide puts it bluntly: "We do not recommend referencing revisions directly via labels for upgrades."</p>
+
+<p><strong>The order is fixed: control plane first, data plane second.</strong> "The Istio control plane can be one version ahead of the data plane. However, the data plane cannot be ahead of control plane." Sidecars move only when their pods restart, which is why you've spent eight lessons learning to read <code>istioctl proxy-status</code>.</p>
+
+<p><strong>One trap:</strong> the <code>istio-injection=enabled</code> label "takes precedence over the <code>istio.io/rev</code> label." Your <code>side</code> namespace uses it, so it would ignore any tag you set. Moving a namespace to tags means removing that label.</p>
+
+<div class="quiz" data-answer="b" data-why="A tag only decides which istiod injects new pods. Pods already running keep the proxy they were created with, still connected to the old istiod. You'll see both versions in proxy-status until the pods restart.">
+  <p class="q">The <code>prod</code> tag moves from <code>1-31-5</code> to <code>1-32-1</code>. What does <code>istioctl proxy-status</code> show for the running pods right after?</p>
+  <button data-k="a">1.32.1, the tag moved them at once</button>
+  <button data-k="b">1.31.5, nothing changes until the pods restart</button>
+  <button data-k="c">No proxies, they disconnect during the switch</button>
+</div>
+
+<h2>Lab · about 15 minutes</h2>
+<p>This lab uses a <strong>second</strong> kind cluster, so nothing in <code>istio-testing</code> is at risk. Run everything from the directory that <em>contains</em> <code>istio-1.32.1/</code>, one level above where you usually work. You'll need two terminals. If your laptop is short on memory, <code>docker stop istio-testing-control-plane</code> pauses the old cluster, and <code>docker start</code> brings it back afterwards.</p>
+
+<ol class="steps">
+<li><strong>Get the old version and a fresh cluster.</strong>
+<pre><code>curl -L https://istio.io/downloadIstio | ISTIO_VERSION=1.31.5 sh -
+OLD=istio-1.31.5/bin/istioctl
+NEW=istio-1.32.1/bin/istioctl
+kind create cluster --name upgrade-lab
+kubectl config current-context        <span class="out"># kind-upgrade-lab: kind switched you over</span></code></pre>
+In your second terminal, also run <code>kubectl config use-context kind-upgrade-lab</code>.<span class="note">This is sidecar mode only. The docs describe ambient upgrades only with Helm, so ambient is covered in theory below.</span></li>
+
+<li><strong>Install 1.31.5 as a revision, and tag it <code>prod</code>.</strong> The <code>minimal</code> profile is istiod only, with no gateway.
+<pre><code>$OLD install --set revision=1-31-5 --set profile=minimal -y
+$OLD tag set prod --revision 1-31-5
+$OLD tag list</code></pre></li>
+
+<li><strong>A workload that follows the tag, and traffic you can watch.</strong>
+<pre><code>kubectl create namespace shop
+kubectl label namespace shop istio.io/rev=prod
+kubectl apply -n shop -f istio-1.32.1/samples/httpbin/httpbin.yaml
+kubectl apply -n shop -f istio-1.32.1/samples/curl/curl.yaml
+kubectl rollout status -n shop deploy/httpbin; kubectl rollout status -n shop deploy/curl
+$NEW proxy-status                     <span class="out"># both proxies: 1.31.5</span></code></pre>
+In your second terminal, start a call loop and leave it running. It prints one status code per line:
+<pre><code>kubectl exec -n shop deploy/curl -- sh -c \
+  'while true; do curl -s -o /dev/null -w "%{http_code}\n" http://httpbin:8000/get; sleep 0.5; done'</code></pre></li>
+
+<li><strong>Precheck, then install the new control plane next to the old one.</strong>
+<pre><code>$NEW x precheck
+$NEW install --set revision=1-32-1 --set profile=minimal -y
+kubectl get pods -n istio-system -l app=istiod   <span class="out"># istiod-1-31-5-… and istiod-1-32-1-…</span>
+$NEW proxy-status                                <span class="out"># still 1.31.5: nothing moved</span></code></pre>
+The loop in terminal 2 should still be printing <code>200</code>. Installing a revision changes nothing until something points at it.</li>
+
+<li><strong>Move the tag, then the server.</strong>
+<pre><code>$NEW tag set prod --revision 1-32-1 --overwrite -y
+$NEW proxy-status                                <span class="out"># predict first: see the quiz above</span>
+kubectl rollout restart -n shop deploy/httpbin
+kubectl rollout status  -n shop deploy/httpbin
+$NEW proxy-status</code></pre>
+Now httpbin runs 1.32.1, connected to <code>istiod-1-32-1</code>, while curl still runs 1.31.5. The loop keeps printing <code>200</code>: old and new proxies talk mTLS to each other without trouble. That's the mixed state every real canary upgrade passes through.</li>
+
+<li><strong>Rollback drill.</strong> Pretend 1.32.1 misbehaves:
+<pre><code>$NEW tag set prod --revision 1-31-5 --overwrite -y
+kubectl rollout restart -n shop deploy/httpbin; kubectl rollout status -n shop deploy/httpbin
+$NEW proxy-status                                <span class="out"># httpbin back on 1.31.5</span></code></pre>
+That's the whole rollback: one command, then a restart. Now go forward again, for every workload. Restarting curl ends the loop in terminal 2, which is expected.
+<pre><code>$NEW tag set prod --revision 1-32-1 --overwrite -y
+kubectl rollout restart -n shop deploy/httpbin deploy/curl
+kubectl rollout status -n shop deploy/httpbin; kubectl rollout status -n shop deploy/curl
+$NEW proxy-status                                <span class="out"># everything 1.32.1</span></code></pre>
+Scroll back through terminal 2's output. Did anything other than <code>200</code> appear? Tell me. A single-replica httpbin is a harsher test than production.</li>
+
+<li><strong>Retire the old control plane.</strong> Only once no proxy uses it:
+<pre><code>$NEW proxy-status | grep 1-31-5 || echo "nothing on 1-31-5"
+$NEW uninstall --revision 1-31-5 -y
+kubectl get pods -n istio-system</code></pre></li>
+
+<li><strong>Clean up, and go back to your main lab.</strong>
+<pre><code>kind delete cluster --name upgrade-lab
+kubectl config use-context kind-istio-testing</code></pre></li>
+</ol>
+
+<h2>Ambient mode: what changes</h2>
+<p>The docs' only ambient upgrade guide uses <strong>Helm</strong>.<span class="note"><a href="https://istio.io/latest/docs/ambient/upgrade/helm/">Upgrade with Helm (ambient)</a>.</span> If your team goes ambient, plan to install and upgrade with Helm from day one. The order is CRDs (<code>base</code>), then istiod (in place or as a revision), then istio-cni, then ztunnel, then move the tags. The tags carry the waypoints and gateways with them. Two components work differently from anything you did today:</p>
+<ul>
+<li><strong>istio-cni has no canary.</strong> "Istio does not currently support canary upgrades of istio-cni, even with the use of revisions." It's upgraded in place.</li>
+<li><strong>ztunnel is shared by every ambient pod on its node.</strong> "Upgrading ztunnel in-place will briefly disrupt all ambient mesh traffic on the node, even with the use of revisions." The window is small and mostly hurts long-running connections. The guide suggests cordoning nodes, or blue/green node pools.</li>
+<li><strong>Waypoints follow a tag.</strong> "Moving a tag upgrades every waypoint referencing it in one step," the same move you made today.</li>
+</ul>
+
+<h2>Check your model</h2>
+
+<div class="quiz" data-answer="c" data-why="Each node's ztunnel carries all ambient traffic for the pods on it. Upgrading it in place briefly interrupts every ambient pod on that node at once, whatever revision or tag the pods use. It's the opposite of sidecars, where each pod changes only when you restart it.">
+  <p class="q">A node runs 40 ambient pods. You upgrade its ztunnel in place. Which pods notice?</p>
+  <button data-k="a">None, because ztunnel drains every connection first</button>
+  <button data-k="b">Only pods still on the old tag</button>
+  <button data-k="c">All 40, their ambient traffic briefly disrupted</button>
+</div>
+
+<div class="quiz" data-answer="a" data-why="istio-injection=enabled wins over istio.io/rev for backward compatibility. The namespace keeps being injected by the default control plane, and moving the tag has no effect on it.">
+  <p class="q">A namespace has both <code>istio-injection=enabled</code> and <code>istio.io/rev=prod</code>. You move <code>prod</code> and restart. What happens?</p>
+  <button data-k="a">Pods ignore the tag; injection label wins</button>
+  <button data-k="b">Pods follow the tag; rev label wins</button>
+  <button data-k="c">Pods fail admission because the labels conflict</button>
+</div>
+
+<h2>On call: upgrade day</h2>
+<table>
+<tr><th>Question</th><th>Command</th></tr>
+<tr><td>What's installed?</td><td><code>kubectl get pods -n istio-system -l app=istiod</code>; <code>istioctl tag list</code></td></tr>
+<tr><td>Who runs what version?</td><td><code>istioctl proxy-status</code> (version and istiod per proxy)</td></tr>
+<tr><td>Is it safe to install?</td><td><code>istioctl x precheck</code> with the <em>new</em> istioctl</td></tr>
+<tr><td>Did the upgrade hurt traffic?</td><td>Lesson 7's error-rate query, comparing before and after, by <code>response_code</code></td></tr>
+<tr><td>A namespace didn't move</td><td>Check for an <code>istio-injection</code> label overriding the tag; check the pods were restarted</td></tr>
+<tr><td>Can I remove the old revision?</td><td>Only when <code>proxy-status</code> shows nothing connected to it</td></tr>
+</table>
+
+<h2>For the sidecar-or-ambient decision</h2>
+<p>You predicted this in Lesson 1, and now you've run it. <strong>Sidecar upgrades cost a restart of every meshed workload</strong>, but you choose the pace: one namespace, or one deployment, at a time, with a per-workload rollback. <strong>Ambient upgrades need no app restarts</strong>, but ztunnel and istio-cni change in place per node, so the risk is a short disruption for everything on that node, which you manage with node cordons or node pools. In practice, it's restarts you control versus node-level changes you have to plan around. It also affects tooling: the documented ambient path is Helm.</p>
+
+<h2>Explain it back</h2>
+<p>Answer in chat, from memory:</p>
+<blockquote><p>Write the five-line runbook you'd paste into the change ticket for upgrading a <strong>sidecar</strong> mesh from 1.32.1 to 1.33.0, including the rollback line. Then say what you'd add for an <strong>ambient</strong> mesh.</p></blockquote>
+<p>Also tell me whether your status loop ever printed anything other than <code>200</code>.</p>
+
+<h2>Read next</h2>
+<p><strong>Primary source:</strong> <a href="https://istio.io/latest/docs/setup/upgrade/canary/">Istio docs: Canary upgrades</a>. It's today's flow, plus how gateways move, which this lab skipped. If ambient mode is a real option for your team, also read <a href="https://istio.io/latest/docs/ambient/upgrade/helm/">Upgrade with Helm (ambient)</a> in full before you decide. Keep <a href="https://istio.io/latest/docs/releases/supported-releases/">Supported releases</a> bookmarked, because its dates set your upgrade calendar.</p>
+<p>The runbook, the version rules and the ambient differences are on one page: the <a href="../reference/upgrades.html">upgrades reference</a>.</p>
+
+<p class="ask">Want to know how to upgrade a gateway with a canary, or how often your team should plan to upgrade? Ask me. Both are part of owning the platform.</p>
+
+<footer>Written for Istio 1.32.1 (December 2026). Next up: putting it together, your team's sidecar-or-ambient decision.</footer>
+
+</main>
+<script src="../assets/quiz.js"></script>
+</body>
+</html>

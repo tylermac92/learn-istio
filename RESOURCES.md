@@ -46,6 +46,10 @@ Current Istio release when this was written: **1.32.1** (2 Dec 2026). Supported 
   Every metric and label (`reporter`, `connection_security_policy`, `destination_version`, ...). Use for: writing alerts and dashboards.
 - [Istio docs: Troubleshoot ztunnel](https://istio.io/latest/docs/ambient/usage/troubleshoot-ztunnel/)
   ztunnel logs, `ztunnel-config` commands, and which metrics ztunnel emits (TCP only). Use for: ambient on-call.
+- [Istio docs: Canary upgrades](https://istio.io/latest/docs/setup/upgrade/canary/) and [Upgrade with Helm (ambient)](https://istio.io/latest/docs/ambient/upgrade/helm/)
+  Revisions and tags for sidecar meshes; the ambient order (CRDs, istiod, cni, ztunnel, tags), with ztunnel's per-node disruption. Use for: the upgrade runbook.
+- [Istio docs: Supported releases](https://istio.io/latest/docs/releases/supported-releases/)
+  Support windows, Kubernetes compatibility, and the control-plane/data-plane skew rule. Use for: the upgrade calendar.
 - [Istio docs: Debugging Envoy and istiod](https://istio.io/latest/docs/ops/diagnostic-tools/proxy-cmd/)
   `istioctl proxy-status` and `proxy-config`. Use for: on-call debugging.
 - [Istio news / release notes](https://istio.io/latest/news/)

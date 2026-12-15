@@ -1,0 +1,61 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Reference · Upgrades</title>
+<link rel="stylesheet" href="../assets/course.css">
+</head>
+<body>
+<main>
+
+<nav class="crumbs">Learn Istio · Reference · from <a href="../lessons/0008-change-the-engine-in-flight.html">Lesson 8</a> · <a href="mesh-anatomy.html">Mesh anatomy</a> · <a href="metrics.html">Metrics</a></nav>
+
+<h1>Upgrades</h1>
+<p class="subtitle">Canary upgrades with revisions and tags. Istio 1.32.</p>
+
+<h2>Rules</h2>
+<ul>
+<li>Control plane first. "The Istio control plane can be one version ahead of the data plane. However, the data plane cannot be ahead of control plane."</li>
+<li>In place: the installed version must be no more than one minor version behind the target.</li>
+<li>Revision names have no dots: <code>1-32-1</code>.</li>
+<li><code>istio-injection=enabled</code> overrides <code>istio.io/rev</code>. Remove it to use revisions or tags.</li>
+<li>Label namespaces with a <strong>tag</strong> (<code>istio.io/rev=prod</code>), not a revision.</li>
+</ul>
+
+<h2>Sidecar canary runbook (istioctl)</h2>
+<pre><code>NEW=istio-X.Y.Z/bin/istioctl
+$NEW x precheck
+$NEW install --set revision=X-Y-Z [same profile/flags as before] -y
+kubectl get pods -n istio-system -l app=istiod        <span class="out"># both revisions running</span>
+$NEW tag set prod --revision X-Y-Z --overwrite -y     <span class="out"># new pods now get X.Y.Z</span>
+kubectl rollout restart -n NS deploy                   <span class="out"># namespace by namespace</span>
+$NEW proxy-status                                      <span class="out"># versions per proxy</span>
+<span class="out"># rollback:</span> $NEW tag set prod --revision OLD --overwrite -y; then restart
+$NEW uninstall --revision OLD -y                       <span class="out"># once proxy-status shows nothing on OLD</span></code></pre>
+
+<h2>In place (istioctl)</h2>
+<pre><code>istio-NEW/bin/istioctl x precheck
+istio-NEW/bin/istioctl upgrade [-f same-file.yaml | same --set flags]
+kubectl rollout restart deployment -n NS</code></pre>
+<p>Not for installs that use <code>--revision</code>. "Traffic disruption may occur." Run two istiod replicas with a PodDisruptionBudget first. Leaving out your original flags reverts your customizations.</p>
+
+<h2>Ambient (Helm only, in the docs)</h2>
+<table>
+<tr><th>Order</th><th>Component</th><th>How</th></tr>
+<tr><td>1</td><td>CRDs</td><td><code>helm upgrade istio-base istio/base -n istio-system</code></td></tr>
+<tr><td>2</td><td>istiod</td><td>In place, or as a revision: <code>helm install istiod-$REV istio/istiod --set revision=$REV --set profile=ambient</code></td></tr>
+<tr><td>3</td><td>istio-cni</td><td>In place only. There's no canary.</td></tr>
+<tr><td>4</td><td>ztunnel</td><td>In place, or <code>--set revision=$REV</code>. <strong>Briefly disrupts all ambient traffic on each node</strong>. Cordon nodes or use blue/green node pools.</td></tr>
+<tr><td>5</td><td>Tags</td><td>Move the tag. "Moving a tag upgrades every waypoint referencing it in one step."</td></tr>
+<tr><td>6</td><td>Cleanup</td><td><code>helm delete istiod-$OLD_REV -n istio-system</code></td></tr>
+</table>
+
+<h2>Calendar</h2>
+<p>A minor release roughly every quarter. Each is supported for about seven months, for example 1.32 from November 2026 to an expected June 2027. Security patches come in between. Check <a href="https://istio.io/latest/news/">news</a> for bulletins.</p>
+
+<footer>Sources: <a href="https://istio.io/latest/docs/setup/upgrade/canary/">canary upgrades</a> · <a href="https://istio.io/latest/docs/setup/upgrade/in-place/">in-place upgrades</a> · <a href="https://istio.io/latest/docs/ambient/upgrade/helm/">ambient Helm upgrade</a> · <a href="https://istio.io/latest/docs/releases/supported-releases/">supported releases</a>. istioctl <code>tag</code>/<code>uninstall</code>/<code>precheck</code> flags checked against the 1.32.1 binary.</footer>
+
+</main>
+</body>
+</html>
