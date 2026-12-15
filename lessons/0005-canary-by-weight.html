@@ -1,0 +1,196 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Lesson 5 · Canary by weight</title>
+<link rel="stylesheet" href="../assets/course.css">
+</head>
+<body>
+<main>
+
+<nav class="crumbs">Learn Istio · Lesson 5 · <a href="0004-give-ambient-its-l7-back.html">← Lesson 4</a> · <a href="../reference/traffic-shifting.html">Reference: traffic shifting</a> · <a href="../reference/waypoints.html">Reference: waypoints</a> · <a href="../GLOSSARY.md">Glossary</a></nav>
+
+<h1>Canary by weight</h1>
+<p class="subtitle">Send 10% of traffic to a new version, then promote it or roll it back, without restarting anything. Plus: who actually makes the routing decision in each mode.</p>
+
+<p>Traffic shifting is the feature your developers will ask the platform for first: "ship v2 to 10% of users, then watch it." Kubernetes alone can only split traffic by pod count. Istio can split it by weight, and changing the weight is one <code>kubectl apply</code>. Rolling back is the same command with different numbers. On call, that's a rollback you can run half asleep.</p>
+
+<div class="win"><b>Today's win</b>: you'll run a 90/10 canary in both modes, promote it to 100%, and roll it back. Along the way you'll find out which callers the split <em>doesn't</em> apply to, and why the answer is different in each mode.</div>
+
+<h2>Warm-up from Lesson 4</h2>
+
+<div class="quiz" data-answer="c" data-why="The plaintext client connected straight to the pod's port 8080, so it never reached the waypoint, and nothing the waypoint does applies to it. Remember that when you look at today's outside rows.">
+  <p class="q">In your Lesson 4 lab, why did the plaintext <code>outside</code> client get <code>200</code> despite the waypoint's ALLOW policy?</p>
+  <button data-k="a">PERMISSIVE turns off all authorization checks</button>
+  <button data-k="b">The waypoint trusts callers lacking identity</button>
+  <button data-k="c">It connected directly, bypassing the waypoint</button>
+</div>
+
+<h2>The idea</h2>
+
+<p>You need three things:</p>
+<ol>
+<li><strong>Two versions behind one Service.</strong> The helloworld sample has <code>helloworld-v1</code> and <code>helloworld-v2</code> Deployments. Both carry <code>app: helloworld</code>, so the <code>helloworld</code> Service spreads calls roughly 50/50 across the pods.</li>
+<li><strong>A Service per version</strong>, <code>helloworld-v1</code> and <code>helloworld-v2</code>, which also select on <code>version</code>. These give the route something to point at.</li>
+<li><strong>An HTTPRoute that targets the Service.</strong> This is a Kubernetes Gateway API resource you already have the CRDs for. Its <code>parentRefs</code> names the <em>Service</em> callers use. Its <code>backendRefs</code> lists the per-version Services, with weights.<span class="note"><a href="https://istio.io/latest/docs/tasks/traffic-management/traffic-shifting/">Traffic shifting task</a>, Gateway API tab. Pointing <code>parentRef</code> at a Service instead of a Gateway is how the Gateway API configures traffic inside the mesh.</span></li>
+</ol>
+
+<pre><code>parentRefs:                       <span class="out"># "calls to this Service…"</span>
+- group: ""
+  kind: Service
+  name: helloworld
+  port: 5000
+rules:
+- backendRefs:                    <span class="out"># "…go here, in these proportions"</span>
+  - { name: helloworld-v1, port: 5000, weight: 90 }
+  - { name: helloworld-v2, port: 5000, weight: 10 }</code></pre>
+
+<p><strong>Who applies the route?</strong> Some Envoy has to read the request and pick a backend.</p>
+<ul>
+<li><strong>Sidecar mode:</strong> the <em>caller's</em> sidecar, on the way out. Routing happens at the client.</li>
+<li><strong>Ambient mode:</strong> the destination's <em>waypoint</em>. ztunnel can't route HTTP. "Without a waypoint installed, you can only use Layer 4 security policies."<span class="note"><a href="https://istio.io/latest/docs/ambient/usage/l7-features/">Use Layer 7 features</a>, which lists HTTPRoute as Beta with a waypoint.</span> That's why you kept Lesson 4's waypoint.</li>
+</ul>
+<p>The same YAML works in both modes, but a different proxy enforces it. You'll see that difference in step 5.</p>
+
+<div class="quiz" data-answer="b" data-why="The outside pod has no sidecar, so no Envoy on its path reads the HTTPRoute. kube-proxy picks a pod as usual, and helloworld's own sidecars only handle inbound traffic. They don't re-route to another version.">
+  <p class="q">Sidecar mode, 90/10 route in place. A pod <em>outside</em> the mesh calls <code>helloworld.side</code>. What split does it see?</p>
+  <button data-k="a">90/10, the server sidecars apply it</button>
+  <button data-k="b">Roughly 50/50, no client sidecar routes</button>
+  <button data-k="c">100% v1, unmeshed callers get stable</button>
+</div>
+
+<h2>Lab · about 25 minutes</h2>
+<p>Use the same <code>istio-testing</code> cluster, with the <code>amb</code> waypoint from Lesson 4 still in place (<code>kubectl get gtw -n amb</code>) and no AuthorizationPolicies. Run the commands from inside your <code>istio-1.32.1</code> directory, as in Lesson 1. On WSL, run <code>sudo modprobe xt_connmark</code> first if ambient pods hang.</p>
+
+<ol class="steps">
+<li><strong>Deploy both versions, and the per-version Services, in both modes.</strong>
+<pre><code>for ns in side amb; do
+  kubectl apply -n $ns -f samples/helloworld/helloworld.yaml
+  kubectl apply -n $ns -f samples/helloworld/gateway-api/helloworld-versions.yaml
+done
+kubectl get pods -n side -l app=helloworld   <span class="out"># 2/2 each: injected</span>
+kubectl get pods -n amb  -l app=helloworld   <span class="out"># 1/1 each: ambient</span></code></pre></li>
+
+<li><strong>A tally function and a baseline.</strong> It makes 50 calls from a single <code>kubectl exec</code> and counts which version answered.
+<pre><code>tally() {   # tally CLIENT_NS CLIENT TARGET_NS
+  printf '%-8s → helloworld.%-5s ' $1 $3
+  kubectl exec -n $1 $2 -- sh -c \
+    "for i in \$(seq 50); do curl -s http://helloworld.$3:5000/hello; done" \
+    | grep -o 'version: v[12]' | sort | uniq -c | tr '\n' ' '; echo
+}
+tallyall() {
+  tally side deploy/curl side;  tally outside deploy/curl side
+  tally amb  deploy/curl amb;   tally outside deploy/curl amb
+}
+tallyall</code></pre>
+Every row should be roughly even, for example <code>26 version: v1 24 version: v2</code>. That's the Service spreading calls across two pods.</li>
+
+<li><strong>A route function, then 90/10.</strong> You'll change the weights several times, so put the route in a function too.
+<pre><code>route() {   # route V1_WEIGHT V2_WEIGHT
+for ns in side amb; do
+kubectl apply -f - &lt;&lt;EOF
+apiVersion: gateway.networking.k8s.io/v1
+kind: HTTPRoute
+metadata:
+  name: helloworld
+  namespace: $ns
+spec:
+  parentRefs:
+  - group: ""
+    kind: Service
+    name: helloworld
+    port: 5000
+  rules:
+  - backendRefs:
+    - name: helloworld-v1
+      port: 5000
+      weight: $1
+    - name: helloworld-v2
+      port: 5000
+      weight: $2
+EOF
+done
+}
+route 90 10</code></pre></li>
+</ol>
+
+<div class="quiz" data-answer="a" data-why="Only meshed clients have an Envoy on their path that reads the route: their own sidecar in side, the waypoint in amb. Both outside rows skip every Envoy that knows about the route: no client sidecar in side, and the waypoint bypass you found in Lesson 4 in amb.">
+  <p class="q">Predict: of the four <code>tallyall</code> rows, which ones show roughly 90/10?</p>
+  <button data-k="a">Only the two meshed curl rows</button>
+  <button data-k="b">All four rows, routes are mesh-wide</button>
+  <button data-k="c">Only the two rows into amb</button>
+</div>
+
+<ol class="steps" start="4">
+<li><strong>Run it.</strong>
+<pre><code>tallyall</code></pre>
+The counts vary from run to run, but the expected shape is:
+<pre><code><span class="out">side     → helloworld.side  ~45 version: v1  ~5 version: v2
+outside  → helloworld.side  ~25 version: v1 ~25 version: v2
+amb      → helloworld.amb   ~45 version: v1  ~5 version: v2
+outside  → helloworld.amb   ~25 version: v1 ~25 version: v2</span></code></pre>
+If an <code>amb</code> row is still even, check that the waypoint is still enrolled: <code>istioctl ztunnel-config service | grep helloworld</code> should show <code>waypoint</code>.<span class="note">I couldn't run this lab myself. The outside-to-amb row depends on the waypoint bypass you observed in Lesson 4, so tell me what you see.</span></li>
+
+<li><strong>Find the Envoy that holds the route.</strong>
+<pre><code>istioctl proxy-config routes deploy/curl -n side | grep -i helloworld     <span class="out"># the client's sidecar</span>
+istioctl proxy-config routes deploy/waypoint -n amb | grep -i helloworld  <span class="out"># the waypoint</span>
+istioctl proxy-config routes deploy/curl -n amb                           <span class="out"># fails: no Envoy in that pod</span></code></pre>
+In sidecar mode, the route lives in <em>every client's</em> sidecar. In ambient mode, it lives in <em>one</em> waypoint, next to the destination.</li>
+
+<li><strong>Promote, then roll back.</strong> Each step is a single command, with no restarts:
+<pre><code>route 50 50; tallyall     <span class="out"># canary looks healthy: go halfway</span>
+route 0 100; tallyall     <span class="out"># promote: all meshed traffic to v2</span>
+route 100 0; tallyall     <span class="out"># the 3 a.m. rollback: all back to v1</span></code></pre>
+Watch the outside rows. They stay roughly 50/50 the whole time. A "full rollback" only rolls back meshed callers.</li>
+
+<li><strong>Clean up the route. Keep the app.</strong> The next lesson puts an ingress gateway in front of helloworld.
+<pre><code>for ns in side amb; do kubectl delete httproute helloworld -n $ns; done</code></pre></li>
+</ol>
+
+<h2>Check your model</h2>
+
+<div class="quiz" data-answer="c" data-why="ztunnel works at L4. It can't read an HTTP request, so it can't pick a backend per request. Without a waypoint, no Envoy sees the route. The HTTPRoute is accepted by the API server, but nothing enforces it.">
+  <p class="q">A team in an ambient namespace with <strong>no waypoint</strong> applies a 90/10 HTTPRoute. What do their callers see?</p>
+  <button data-k="a">90/10, ztunnel applies weights at L4</button>
+  <button data-k="b">Errors, the route is rejected outright</button>
+  <button data-k="c">Unchanged spread, nothing enforces the route</button>
+</div>
+
+<div class="quiz" data-answer="b" data-why="Routing happens in the client's sidecar, which gets the route from istiod. A batch job deployed before injection was turned on has no sidecar, so it ignores the route, just like your outside client did.">
+  <p class="q">Sidecar mode. After a <code>route 100 0</code> rollback, one batch job still hits v2. Most likely cause?</p>
+  <button data-k="a">Waypoint not yet updated by istiod</button>
+  <button data-k="b">The job's pod has no sidecar</button>
+  <button data-k="c">HTTPRoute weights take minutes to apply</button>
+</div>
+
+<h2>On call: a canary that isn't splitting</h2>
+<table>
+<tr><th>Symptom</th><th>Likely cause</th><th>First look</th></tr>
+<tr><td>Some callers ignore the route (sidecar mode)</td><td>Those clients have no sidecar, or an old one that hasn't picked up the config</td><td><code>istioctl proxy-status</code>; <code>istioctl proxy-config routes</code> on the <em>client</em></td></tr>
+<tr><td>Nobody follows the route (ambient)</td><td>No waypoint, or the Service isn't enrolled in it</td><td><code>istioctl ztunnel-config service</code> WAYPOINT column</td></tr>
+<tr><td>Some callers ignore the route (ambient)</td><td>They call a pod IP, or send plaintext from outside the mesh, so they skip the waypoint</td><td>ztunnel logs: <code>dst.addr</code> on the app port instead of 15008</td></tr>
+<tr><td>Route present but traffic errors</td><td>A <code>backendRefs</code> Service name or port is wrong</td><td><code>kubectl get httproute NAME -o yaml</code>: read <code>status</code></td></tr>
+</table>
+
+<h2>For the sidecar-or-ambient decision</h2>
+<p>Both modes give you the same weighted canary from the same YAML. What differs is <em>where</em> the routing decision is made. Sidecars route at every client, so the route reaches only clients that have a current sidecar. Ambient routes at one waypoint per destination, which is simpler to check, but it needs that waypoint, and it doesn't see callers that skip it.</p>
+<p>You may know Istio's older API for this: a <strong>VirtualService</strong> with <strong>DestinationRule</strong> subsets. It works in sidecar mode, but "Usage of VirtualService with the ambient data plane mode is considered Alpha", and mixing it with Gateway API routes for the same service "will lead to undefined behavior."<span class="note"><a href="https://istio.io/latest/docs/ambient/usage/l7-features/">Use Layer 7 features</a></span> If ambient mode is still a possibility for your team, standardize on HTTPRoute.</p>
+
+<h2>Explain it back</h2>
+<p>Answer in chat, from memory:</p>
+<blockquote><p>A developer says: "We rolled back to 100% v1 ten minutes ago, but our error dashboard still shows some v2 traffic." Walk them through how you'd find which callers are still reaching v2 and why, once for a sidecar namespace and once for an ambient namespace.</p></blockquote>
+<p>Please also send me your step 4 <code>tallyall</code> output, especially the outside → amb row.</p>
+
+<h2>Read next</h2>
+<p><strong>Primary source:</strong> <a href="https://istio.io/latest/docs/tasks/traffic-management/traffic-shifting/">Istio docs: Traffic shifting</a>. Read the Gateway API tab, which does today's split on Bookinfo's reviews service. Then read the traffic routing section of <a href="https://istio.io/latest/docs/ambient/usage/l7-features/">Use Layer 7 features</a> for what ambient mode supports and at what maturity.</p>
+<p>The route shape, the commands and the "who routes" table are on one page in the <a href="../reference/traffic-shifting.html">traffic shifting reference</a>.</p>
+
+<p class="ask">Curious how this connects to retries, timeouts or header-based routing ("send only internal users to v2")? Ask me. They're all the same kind of HTTPRoute rule.</p>
+
+<footer>Written for Istio 1.32.1 (December 2026). Next up: an ingress gateway, getting outside traffic into the mesh, through the front door.</footer>
+
+</main>
+<script src="../assets/quiz.js"></script>
+</body>
+</html>

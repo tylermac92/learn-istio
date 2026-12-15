@@ -1,0 +1,59 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Reference · Traffic shifting</title>
+<link rel="stylesheet" href="../assets/course.css">
+</head>
+<body>
+<main>
+
+<nav class="crumbs">Learn Istio · Reference · from <a href="../lessons/0005-canary-by-weight.html">Lesson 5</a> · <a href="waypoints.html">Waypoints</a> · <a href="authorization.html">Authorization</a> · <a href="mesh-anatomy.html">Mesh anatomy</a></nav>
+
+<h1>Traffic shifting</h1>
+<p class="subtitle">Weighted canaries with the Gateway API, in both modes. Istio 1.32.</p>
+
+<h2>Ingredients</h2>
+<ol>
+<li>One Service that callers use (<code>helloworld</code>), selecting every version.</li>
+<li>One Service per version (<code>helloworld-v1</code>, <code>helloworld-v2</code>), selecting on <code>version</code>. Bookinfo ships <code>samples/bookinfo/platform/kube/bookinfo-versions.yaml</code>, and helloworld ships <code>samples/helloworld/gateway-api/helloworld-versions.yaml</code>.</li>
+<li>An HTTPRoute whose <code>parentRefs</code> is the Service callers use.</li>
+</ol>
+
+<h2>Route</h2>
+<pre><code>apiVersion: gateway.networking.k8s.io/v1
+kind: HTTPRoute
+metadata: { name: helloworld, namespace: NS }
+spec:
+  parentRefs:
+  - { group: "", kind: Service, name: helloworld, port: 5000 }   <span class="out"># a Service, not a Gateway = mesh route</span>
+  rules:
+  - backendRefs:
+    - { name: helloworld-v1, port: 5000, weight: 90 }
+    - { name: helloworld-v2, port: 5000, weight: 10 }</code></pre>
+<p>Promote or roll back by reapplying with new weights. No restarts. Weights are relative, so 90/10 behaves the same as 9/1.</p>
+
+<h2>Who routes</h2>
+<table>
+<tr><th></th><th>Sidecar mode</th><th>Ambient mode</th></tr>
+<tr><td>Applied by</td><td>The <strong>client's</strong> sidecar</td><td>The destination's <strong>waypoint</strong></td></tr>
+<tr><td>Needs</td><td>A current sidecar on every caller</td><td>A waypoint, with the Service enrolled (<code>istio.io/use-waypoint</code>)</td></tr>
+<tr><td>Misses</td><td>Callers without a sidecar or with a stale one</td><td>Pod-IP callers, and plaintext from outside the mesh (bypass)</td></tr>
+<tr><td>Inspect</td><td><code>istioctl proxy-config routes deploy/CLIENT -n NS</code></td><td><code>istioctl proxy-config routes deploy/waypoint -n NS</code></td></tr>
+</table>
+<p>Without a waypoint, an HTTPRoute in an ambient namespace changes nothing. ztunnel can't route HTTP.</p>
+
+<h2>Classic API</h2>
+<p>A VirtualService (weights per <code>subset</code>) plus a DestinationRule (defining <code>subsets</code> by label) does the same in sidecar mode. In ambient mode, "Usage of VirtualService with the ambient data plane mode is considered Alpha", and mixing it with Gateway API routes "will lead to undefined behavior." HTTPRoute is Beta with a waypoint.</p>
+
+<h2>Debug</h2>
+<pre><code>kubectl get httproute NAME -n NS -o yaml          <span class="out"># read .status</span>
+istioctl proxy-status                              <span class="out"># are sidecars synced with istiod?</span>
+istioctl ztunnel-config service | grep SVC         <span class="out"># WAYPOINT column (ambient)</span></code></pre>
+
+<footer>Sources: <a href="https://istio.io/latest/docs/tasks/traffic-management/traffic-shifting/">traffic shifting</a> · <a href="https://istio.io/latest/docs/ambient/usage/l7-features/">L7 features</a> · <a href="https://istio.io/latest/docs/tasks/traffic-management/ingress/gateway-api/">Gateway API</a> · Istio 1.32.1 <code>samples/</code>.</footer>
+
+</main>
+</body>
+</html>

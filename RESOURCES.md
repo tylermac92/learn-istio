@@ -36,6 +36,10 @@ Current Istio release when this was written: **1.32.1** (2 Dec 2026). Supported 
   Deploying and enrolling waypoints, `waypoint-for`, `targetRefs` attachment, and the cases where traffic bypasses a waypoint. Use for: every ambient L7 feature (policy, traffic shifting).
 - [Istio docs: Ambient getting started, enforce authorization policies](https://istio.io/latest/docs/ambient/getting-started/enforce-auth-policies/)
   The two-layer pattern: an L7 policy on the waypoint, plus an L4 policy that allows the waypoint's identity. Use for: a worked example on Bookinfo.
+- [Istio docs: Traffic shifting](https://istio.io/latest/docs/tasks/traffic-management/traffic-shifting/)
+  Weighted routing with both the Gateway API (HTTPRoute with a Service `parentRef`) and VirtualService. Use for: canary rollouts.
+- [Istio docs: Gateway API](https://istio.io/latest/docs/tasks/traffic-management/ingress/gateway-api/)
+  Ingress with Gateway API, plus its "mesh traffic" section on pointing a `parentRef` at a Service. Use for: ingress, and choosing between the Gateway API and the classic API.
 - [Istio docs: Debugging Envoy and istiod](https://istio.io/latest/docs/ops/diagnostic-tools/proxy-cmd/)
   `istioctl proxy-status` and `proxy-config`. Use for: on-call debugging.
 - [Istio news / release notes](https://istio.io/latest/news/)
