@@ -66,3 +66,12 @@ _Avoid_: "ambient sidecar" (it's not in the pod)
 **Ingress gateway**:
 A standalone Envoy at the edge of the mesh that brings outside traffic in. With the Gateway API it's a `Gateway` with `gatewayClassName: istio`, and Istio auto-deploys it as `<name>-istio`. It calls backends with its own mesh identity, not the end user's.
 _Avoid_: "ingress controller" (the generic Kubernetes term; here it's Istio's Envoy)
+
+## Upgrades
+
+**Revision**:
+A named install of the control plane (e.g. `istiod-1-32-1`, revision `1-32-1`, with no dots), so two versions can run side by side during a canary upgrade. A workload gets the proxy version of whichever revision injected it, and keeps it until it restarts.
+
+**Revision tag**:
+A movable alias for a revision (e.g. `prod` → `1-32-1`). Namespaces point at the tag with `istio.io/rev=<tag>`, so an upgrade or rollback is one `istioctl tag set … --overwrite` plus restarts. The `default` tag also serves namespaces labeled `istio-injection=enabled` and does cluster-wide config validation.
+_Avoid_: "version label" (the tag names a revision, not a version)

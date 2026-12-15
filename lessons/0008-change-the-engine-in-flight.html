@@ -101,7 +101,7 @@ That's the whole rollback: one command, then a restart. Now go forward again, fo
 kubectl rollout restart -n shop deploy/httpbin deploy/curl
 kubectl rollout status -n shop deploy/httpbin; kubectl rollout status -n shop deploy/curl
 $NEW proxy-status                                <span class="out"># everything 1.32.1</span></code></pre>
-Scroll back through terminal 2's output. Did anything other than <code>200</code> appear? Tell me. A single-replica httpbin is a harsher test than production.</li>
+Scroll back through terminal 2's output. Did anything other than <code>200</code> appear? Tell me. A single-replica httpbin is a harsher test than production.<span class="note">On the learner's run (kind, Istio 1.31.5 → 1.32.1), the loop printed only <code>200</code> through every restart, including the rollback.</span></li>
 
 <li><strong>Retire the old control plane.</strong> Only once no proxy uses it:
 <pre><code>$NEW proxy-status | grep 1-31-5 || echo "nothing on 1-31-5"
