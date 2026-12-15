@@ -25,8 +25,8 @@
 <table>
 <tr><th>Label</th><th>Use</th></tr>
 <tr><td><code>reporter</code></td><td><code>source</code> (client sidecar, gateway, source ztunnel), <code>destination</code> (server sidecar, destination ztunnel), or <code>waypoint</code> (seen on 1.32.1). <strong>Always pick one per path.</strong></td></tr>
-<tr><td><code>source_workload</code>, <code>source_principal</code></td><td>Who called. <code>unknown</code> for clients outside the mesh.</td></tr>
-<tr><td><code>destination_service_name</code>, <code>destination_workload</code>, <code>destination_version</code></td><td>Who was called, and which canary version</td></tr>
+<tr><td><code>source_workload</code>, <code>source_principal</code></td><td>Who called. Workload names repeat across namespaces, so also group by <code>source_workload_namespace</code>.</td></tr>
+<tr><td><code>destination_canonical_service</code>, <code>destination_workload</code>, <code>destination_version</code></td><td>Who was called, and which canary version. <strong>Filter on <code>destination_canonical_service</code></strong>: <code>destination_service_name</code> differs between reporters when a pod is behind several Services (the client records the name it called; the server sidecar recorded a per-version Service in the learner's run).</td></tr>
 <tr><td><code>response_code</code>, <code>response_flags</code></td><td>HTTP outcome and Envoy's reason flags (HTTP metrics only)</td></tr>
 <tr><td><code>connection_security_policy</code></td><td><code>mutual_tls</code> or not: who STRICT would cut off. A plaintext caller showed up as <code>unknown</code> in ztunnel's destination report (1.32.1), so filter with <code>!="mutual_tls"</code>.</td></tr>
 </table>
@@ -42,11 +42,11 @@
 <h2>Queries</h2>
 <p>Counters accumulate from when each proxy started. Use <code>rate()</code> or <code>increase()</code>, never raw totals, and check that a query <em>can</em> return data before you trust an empty result.</p>
 <pre><code><span class="out"># callers of X (server-side view)</span>
-sum by (source_workload) (rate(istio_requests_total{destination_service_name="X", reporter!="source"}[5m]))
+sum by (source_workload) (rate(istio_requests_total{destination_canonical_service="X", reporter!="source"}[5m]))
 <span class="out"># error rate by code</span>
-sum by (response_code) (rate(istio_requests_total{destination_service_name="X", reporter!="source"}[5m]))
+sum by (response_code) (rate(istio_requests_total{destination_canonical_service="X", reporter!="source"}[5m]))
 <span class="out"># canary comparison</span>
-sum by (destination_version, response_code) (rate(istio_requests_total{destination_service_name="X", reporter!="source"}[5m]))
+sum by (destination_version, response_code) (rate(istio_requests_total{destination_canonical_service="X", reporter!="source"}[5m]))
 <span class="out"># who isn't using mTLS (run before STRICT)</span>
 sum by (source_workload, destination_workload, connection_security_policy) (istio_tcp_connections_opened_total{destination_workload_namespace="NS"})</code></pre>
 

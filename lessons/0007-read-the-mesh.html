@@ -82,9 +82,9 @@ for r in json.load(sys.stdin)["data"]["result"]:
 }</code></pre></li>
 
 <li><strong>Who reported what?</strong> Always start here.
-<pre><code>q 'sum by (reporter, source_workload, destination_workload, destination_workload_namespace)
-     (istio_requests_total{destination_service_name="helloworld"})'</code></pre>
-For <code>side</code>, expect each <code>curl → helloworld</code> request twice, under <code>reporter=source</code> and <code>reporter=destination</code>. The outside client has no sidecar, so its calls appear only under <code>destination</code>, with <code>source_workload=unknown</code>. The gateway's calls appear as <code>source_workload=edge-istio</code>.
+<pre><code>q 'sum by (reporter, source_workload, source_workload_namespace, destination_workload, destination_workload_namespace)
+     (istio_requests_total{destination_canonical_service="helloworld"})'</code></pre>
+For <code>side</code>, expect each <code>curl → helloworld</code> request twice, under <code>reporter=source</code> and <code>reporter=destination</code>. The outside client has no sidecar, so its calls appear only under <code>destination</code>. Check <code>source_workload_namespace</code> to see what the server-side sidecar recorded about it. The gateway's calls appear as <code>source_workload=edge-istio</code>.
 <p>For <code>amb</code>, look at what <em>is</em> there and what isn't:</p>
 <ul>
 <li>Which <code>reporter</code> value do the waypoint's series use?</li>
@@ -99,13 +99,18 @@ For <code>side</code>, expect each <code>curl → helloworld</code> request twic
 <li>The gateway's own report shows <code>destination_workload=waypoint</code>.</li>
 </ul>
 <p><strong>Watch out:</strong> these are raw counters, accumulated since each proxy started. They include traffic from Lessons 5 and 6. For "what's happening now", wrap them in <code>rate(…[5m])</code>, or use <code>increase(…[1h])</code>.</p>
-<p>In the learner's run, the <code>side</code> rows showed only <code>reporter=source</code>. There were no destination reports from side's helloworld sidecars at all. That's not what Istio is designed to do, so if you see the same, treat it as a real finding: something is wrong with collection, not with the traffic.</p></li>
+<p><strong>Why the filter is <code>destination_canonical_service</code>, not <code>destination_service_name</code>.</strong> The first version of this lesson filtered on <code>destination_canonical_service="helloworld"</code>, and the learner's run showed no destination reports for <code>side</code> at all. They were there, labeled differently:</p>
+<ul>
+<li>The client's sidecar records the Service it called (<code>helloworld</code>).</li>
+<li>helloworld's pods are also behind Lesson 5's <code>helloworld-v1</code> and <code>helloworld-v2</code> Services. The server's sidecar can't tell which name the client used, and in the learner's run it recorded <code>helloworld-v1</code> or <code>helloworld-v2</code>.</li>
+</ul>
+<p><code>destination_canonical_service</code> comes from the pod's <code>service.istio.io/canonical-name</code> label, which is <code>helloworld</code> for both versions. So it's the same whichever proxy reported it. Also group by <code>source_workload_namespace</code>: there's a <code>curl</code> in three namespaces.</p></li>
 
 <li><strong>An error-rate view, then a canary view</strong>, each with one reporter per path so nothing is counted twice:
 <pre><code>q 'sum by (destination_workload_namespace, response_code)
-     (istio_requests_total{destination_service_name="helloworld", reporter!="source"})'
+     (istio_requests_total{destination_canonical_service="helloworld", reporter!="source"})'
 q 'sum by (destination_workload_namespace, destination_version)
-     (istio_requests_total{destination_service_name="helloworld", reporter!="source"})'</code></pre>
+     (istio_requests_total{destination_canonical_service="helloworld", reporter!="source"})'</code></pre>
 You should see the <code>404</code>s from <code>/nope</code>, and calls split across <code>v1</code> and <code>v2</code>. The second query is what you'd watch during Lesson 5's canary: "is v2 getting its 10%, and is it throwing more 5xx than v1?"<span class="note"><code>reporter!="source"</code> keeps the server-side report, and whatever the waypoint reports, whichever value it uses. It's <code>reporter="waypoint"</code> (learner's run).</span></li>
 
 <li><strong>Ambient's L4 view, and the plaintext callers.</strong>
@@ -141,8 +146,8 @@ Run <code>traffic</code> again, then pick the side, amb, ingress and outside nam
 <h2>On call: reading Istio metrics</h2>
 <table>
 <tr><th>Question</th><th>Query shape</th></tr>
-<tr><td>Who calls X?</td><td><code>sum by (source_workload) (istio_requests_total{destination_service_name="X", reporter!="source"})</code>, or the TCP metric in ambient mode without a waypoint</td></tr>
-<tr><td>Is X failing?</td><td><code>sum by (response_code) (rate(istio_requests_total{destination_service_name="X", reporter!="source"}[5m]))</code></td></tr>
+<tr><td>Who calls X?</td><td><code>sum by (source_workload) (istio_requests_total{destination_canonical_service="X", reporter!="source"})</code>, or the TCP metric in ambient mode without a waypoint</td></tr>
+<tr><td>Is X failing?</td><td><code>sum by (response_code) (rate(istio_requests_total{destination_canonical_service="X", reporter!="source"}[5m]))</code></td></tr>
 <tr><td>Is the canary worse?</td><td>The same query, <code>by (destination_version, response_code)</code></td></tr>
 <tr><td>Who isn't using mTLS?</td><td><code>istio_tcp_connections_opened_total</code> by <code>source_workload, connection_security_policy</code></td></tr>
 <tr><td>Numbers look doubled</td><td>Add <code>by (reporter)</code> and look</td></tr>
