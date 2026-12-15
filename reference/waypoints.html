@@ -54,7 +54,7 @@ istioctl ztunnel-config service                           <span class="out"># WA
 <h2>Identity</h2>
 <p>"Waypoint proxies do not impersonate the identity of the source workload." The destination ztunnel sees <code>cluster.local/ns/NS/sa/W</code>. So:</p>
 <ul>
-<li>Existing L4 ALLOW policies must list the waypoint, or every call fails once the waypoint is enrolled.</li>
+<li>Existing L4 ALLOW policies must list the waypoint, or every call fails once the waypoint is enrolled. The client sees a <strong>503</strong> from the waypoint, and ztunnel logs <code>policy rejection</code> with <code>src.identity=…/sa/waypoint</code>.</li>
 <li>The two-layer pattern: an L7 policy on the waypoint says who may do what. An L4 policy on the workload allows <em>only</em> the waypoint, which makes bypassing the waypoint fail closed.</li>
 </ul>
 
@@ -63,7 +63,7 @@ istioctl ztunnel-config service                           <span class="out"># WA
 <li>Pod-IP traffic skips a <code>waypoint-for: service</code> waypoint.</li>
 <li>"Traffic can bypass the waypoint, and its Layer 7 policies, when the waypoint does not exist or has no address."</li>
 <li>Ingress gateway traffic skips it unless <code>ingress-use-waypoint</code> is set.</li>
-<li>Plaintext from outside the mesh: not covered by the docs; see Lesson 4, step 5.</li>
+<li><strong>Plaintext from outside the mesh goes around the waypoint</strong> under PERMISSIVE: it went straight to the pod and got a 200 despite an L7 ALLOW policy (seen on 1.32.1; not in the docs). Close it with STRICT, or an L4 policy that allows only the waypoint.</li>
 </ul>
 
 <footer>Sources: <a href="https://istio.io/latest/docs/ambient/usage/waypoint/">configure waypoints</a> · <a href="https://istio.io/latest/docs/ambient/usage/l7-features/">L7 features</a> · <a href="https://istio.io/latest/docs/ambient/usage/l4-policy/">ambient L4 policy</a> · <a href="https://istio.io/latest/docs/ambient/getting-started/enforce-auth-policies/">enforce authorization policies</a>. istioctl subcommands checked against the 1.32.1 binary.</footer>

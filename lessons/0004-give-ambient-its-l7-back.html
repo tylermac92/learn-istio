@@ -115,9 +115,9 @@ Expected:
 <pre><code><span class="out">amb      deploy/curl    GET  → httpbin.amb: 200
 amb      deploy/curl    POST → httpbin.amb: 403
 amb      pod/intruder   GET  → httpbin.amb: 403
-outside  deploy/curl    GET  → httpbin.amb: ???</span></code></pre>
+outside  deploy/curl    GET  → httpbin.amb: 200</span></code></pre>
 The first three rows are what Lesson 3 couldn't do in ambient mode: the right caller with GET passes, and everything else gets an HTTP 403. Check the body with <code>kubectl exec -n amb pod/intruder -- curl -s http://httpbin.amb:8000/anything</code>, which should be <code>RBAC: access denied</code>.
-<p>The <strong>outside</strong> row is an experiment. That client isn't in the mesh, so it sends plaintext straight to the pod, and its own node's ztunnel never sees the call. I couldn't find in the docs whether the destination ztunnel then routes it through the waypoint. If you see <code>403</code>, it went through the waypoint and was denied. If you see <code>200</code>, it <em>bypassed</em> the waypoint and its policy. Write down what you get. Step 7 closes the bypass either way.</p></li>
+<p>Look hard at the <strong>outside</strong> row: <code>200</code>. The plaintext client <em>bypassed the waypoint and its policy</em>. It isn't in the mesh, so it connects straight to the pod's port 8080. The destination ztunnel accepts plaintext (PERMISSIVE) and hands it to httpbin without sending it through the waypoint. Your L7 policy never ran.<span class="note">Seen in the learner's lab on 1.32.1. The docs don't cover this case. In the ztunnel log, this caller has no <code>src.identity</code> and goes to <code>dst.addr=…:8080</code>, not the HBONE port 15008.</span> This is the most important result in the lesson. With a waypoint and PERMISSIVE mTLS, your L7 policy only covers callers that are in the mesh.</p></li>
 
 <li><strong>Add a "defense in depth" L4 policy and spring the trap.</strong> A teammate says: "Let's also lock httpbin down at L4, so only curl's identity can reach the pod at all." It sounds sensible. It's Lesson 3's selector policy, which ztunnel enforces:
 <pre><code>kubectl apply -f - &lt;&lt;EOF
@@ -139,7 +139,14 @@ EOF
 probe4</code></pre>
 Predict the <code>curl GET</code> row before you look. Then read the destination ztunnel's log:
 <pre><code>kubectl logs -n istio-system ds/ztunnel --tail=20 | grep 'policy rejection'</code></pre>
-Look at <code>src.identity</code> on the rejected lines. Bring me the status code curl got and that log line. I expect an error from the waypoint, probably a 5xx, but I couldn't confirm the exact code.</li>
+Look at <code>src.identity</code> on the rejected lines. From the learner's run:
+<pre><code><span class="out">amb      deploy/curl    GET  → httpbin.amb: 503
+amb      deploy/curl    POST → httpbin.amb: 403
+amb      pod/intruder   GET  → httpbin.amb: 403
+outside  deploy/curl    GET  → httpbin.amb: 000
+
+src.workload="waypoint-…" src.identity="spiffe://cluster.local/ns/amb/sa/waypoint" … direction="inbound" … error="connection closed due to policy rejection: allow policies exist, but none allowed"</span></code></pre>
+curl's GET gets a <strong>503</strong>, not a reset. ztunnel reset the <em>waypoint's</em> connection, and the waypoint, an Envoy, turned that into an HTTP error for curl. The POST and intruder rows still get 403 because the waypoint denies them before it ever reaches ztunnel.</li>
 </ol>
 
 <div class="quiz" data-answer="b" data-why="After the hop, the destination ztunnel sees the waypoint's identity, cluster.local/ns/amb/sa/waypoint, not curl's. The L4 ALLOW policy lists only curl, so ztunnel rejects the waypoint. The waypoint can't reach httpbin, so even the allowed caller fails.">
@@ -155,7 +162,7 @@ Look at <code>src.identity</code> on the rejected lines. Bring me the status cod
   {"op":"replace","path":"/spec/rules/0/from/0/source/principals",
    "value":["cluster.local/ns/amb/sa/waypoint"]}]'
 probe4</code></pre>
-Now the two layers split the work. The waypoint decides <em>who may do what</em> at L7. ztunnel makes sure nothing reaches httpbin <em>except through the waypoint</em>. The <code>outside</code> row should now be denied whichever way it routes: <code>403</code> if it goes through the waypoint, or a reset (<code>000</code>) if it tries to go around it. That's the bypass from step 5, closed.</li>
+Now the two layers split the work. The waypoint decides <em>who may do what</em> at L7. ztunnel makes sure nothing reaches httpbin <em>except through the waypoint</em>. The <code>outside</code> row should now be a reset (<code>000</code>): it still goes around the waypoint, but ztunnel now refuses anything that isn't the waypoint. That's the bypass from step 5, closed. (Going STRICT, from Lesson 2, would close it too.)</li>
 
 <li><strong>Clean up the policies, keep the waypoint.</strong> Traffic shifting in ambient mode needs it too.
 <pre><code>kubectl delete authorizationpolicy httpbin-l7 httpbin-l4 -n amb</code></pre></li>
@@ -181,7 +188,8 @@ Now the two layers split the work. The waypoint decides <em>who may do what</em>
 <table>
 <tr><th>Symptom</th><th>Likely cause</th><th>First look</th></tr>
 <tr><td>L7 policy has no effect in ambient</td><td>No waypoint, a waypoint without the <code>use-waypoint</code> label, a policy with <code>selector</code> instead of <code>targetRefs</code>, or a caller using the pod IP</td><td><code>istioctl ztunnel-config service</code> WAYPOINT column; the policy's attachment</td></tr>
-<tr><td>Everything to a service fails right after a waypoint is added</td><td>An existing L4 ALLOW policy doesn't list the waypoint's identity</td><td>ztunnel <code>policy rejection</code> lines with <code>src.identity=…/sa/waypoint</code></td></tr>
+<tr><td><code>503</code> on every call right after a waypoint is added</td><td>An existing L4 ALLOW policy doesn't list the waypoint's identity</td><td>ztunnel <code>policy rejection</code> lines with <code>src.identity=…/sa/waypoint</code></td></tr>
+<tr><td>A plaintext client gets <code>200</code> despite an L7 ALLOW policy</td><td>It went around the waypoint (PERMISSIVE)</td><td>STRICT mTLS, or an L4 policy that allows only the waypoint</td></tr>
 <tr><td><code>403 RBAC: access denied</code> in an ambient namespace</td><td>The waypoint denied it at L7</td><td>Policies with <code>targetRefs</code> to the Service or Gateway</td></tr>
 </table>
 
@@ -191,7 +199,6 @@ Now the two layers split the work. The waypoint decides <em>who may do what</em>
 <h2>Explain it back</h2>
 <p>Answer in chat, from memory:</p>
 <blockquote><p>Your team lead asks: "If we go ambient, what do we have to add to get the GET-only rule that sidecars gave us for free? And what's the one thing that will break the day we add it, if we already have L4 policies?"</p></blockquote>
-<p>Please also send me what you saw for the <code>outside</code> row in step 5, and curl's status code plus the ztunnel log line from step 6.</p>
 
 <h2>Read next</h2>
 <p><strong>Primary source:</strong> <a href="https://istio.io/latest/docs/ambient/usage/waypoint/">Istio docs: Configure waypoint proxies</a>. It covers <code>waypoint-for</code>, enrolling a namespace or a single Service, and cross-namespace waypoints. Then read the <a href="https://istio.io/latest/docs/ambient/getting-started/enforce-auth-policies/">ambient getting-started: enforce authorization policies</a>, which uses today's two-layer pattern on Bookinfo.</p>

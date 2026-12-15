@@ -56,3 +56,7 @@ _Avoid_: "RBAC policy" (an older name; "RBAC" survives only in Envoy's 403 messa
 
 **Fail closed**:
 When a policy can't be evaluated or doesn't match, the request is denied. Example: an ALLOW policy whose L7 rule ztunnel skips. Its opposite, **fail open**, lets the request through, for example a DENY policy that a plaintext caller doesn't match.
+
+**Waypoint**:
+An optional Envoy proxy, deployed as its own Deployment (a Gateway API `Gateway` with class `istio-waypoint`), that gives ambient-mode traffic L7 features. Traffic uses it once the namespace or Service carries `istio.io/use-waypoint`. Policies reach it through `targetRefs`. It forwards with its own identity, not the caller's.
+_Avoid_: "ambient sidecar" (it's not in the pod)
