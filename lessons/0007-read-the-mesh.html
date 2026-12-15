@@ -91,20 +91,29 @@ For <code>side</code>, expect each <code>curl → helloworld</code> request twic
 <li>Is <code>source_workload</code> curl, or the waypoint?</li>
 <li>Do the outside client's requests to amb appear at all?</li>
 </ul>
-<span class="note">The docs I could read list only <code>source</code> and <code>destination</code> as reporter values, and say nothing about how a waypoint labels its series. Bring me these three answers.</span></li>
+<p>What the learner's run on 1.32.1 showed (the docs don't say):</p>
+<ul>
+<li>The waypoint reports as <code>reporter="waypoint"</code>.</li>
+<li>Its <code>source_workload</code> is the real caller, such as <code>curl</code> or <code>edge-istio</code>, not the waypoint.</li>
+<li>The outside client's requests to amb don't appear at all: they skip the waypoint, so nothing records them at L7.</li>
+<li>The gateway's own report shows <code>destination_workload=waypoint</code>.</li>
+</ul>
+<p><strong>Watch out:</strong> these are raw counters, accumulated since each proxy started. They include traffic from Lessons 5 and 6. For "what's happening now", wrap them in <code>rate(…[5m])</code>, or use <code>increase(…[1h])</code>.</p>
+<p>In the learner's run, the <code>side</code> rows showed only <code>reporter=source</code>. There were no destination reports from side's helloworld sidecars at all. That's not what Istio is designed to do, so if you see the same, treat it as a real finding: something is wrong with collection, not with the traffic.</p></li>
 
 <li><strong>An error-rate view, then a canary view</strong>, each with one reporter per path so nothing is counted twice:
 <pre><code>q 'sum by (destination_workload_namespace, response_code)
      (istio_requests_total{destination_service_name="helloworld", reporter!="source"})'
 q 'sum by (destination_workload_namespace, destination_version)
      (istio_requests_total{destination_service_name="helloworld", reporter!="source"})'</code></pre>
-You should see the <code>404</code>s from <code>/nope</code>, and calls split across <code>v1</code> and <code>v2</code>. The second query is what you'd watch during Lesson 5's canary: "is v2 getting its 10%, and is it throwing more 5xx than v1?"<span class="note"><code>reporter!="source"</code> keeps the server-side report, and whatever the waypoint reports, whichever value it uses. If the amb rows disappear here, the waypoint reports as <code>source</code>. Tell me, and narrow the filter once you know the value.</span></li>
+You should see the <code>404</code>s from <code>/nope</code>, and calls split across <code>v1</code> and <code>v2</code>. The second query is what you'd watch during Lesson 5's canary: "is v2 getting its 10%, and is it throwing more 5xx than v1?"<span class="note"><code>reporter!="source"</code> keeps the server-side report, and whatever the waypoint reports, whichever value it uses. It's <code>reporter="waypoint"</code> (learner's run).</span></li>
 
 <li><strong>Ambient's L4 view, and the plaintext callers.</strong>
 <pre><code>q 'sum by (reporter, source_workload, destination_workload, connection_security_policy)
      (istio_tcp_connections_opened_total{destination_workload_namespace="amb"})'</code></pre>
 These series come from ztunnel and the waypoint. You'll see curl's connections to the waypoint, the waypoint's connections to helloworld, the gateway's connections to the waypoint (you left <code>ingress-use-waypoint</code> on in Lesson 6), and the outside client.
-<p>Find the rows that aren't <code>mutual_tls</code>. Those are the callers STRICT would cut off. In Lesson 2 you found them by trial and error. This query is how you'd find them in production, <em>before</em> going STRICT.</p></li>
+<p>Find the rows that aren't <code>mutual_tls</code>. Those are the callers STRICT would cut off. In Lesson 2 you found them by trial and error. This query is how you'd find them in production, <em>before</em> going STRICT.</p>
+<p>In the learner's run, the plaintext client showed up as <code>connection_security_policy=unknown</code>, not <code>none</code>, reported by the destination ztunnel with <code>source_workload=curl</code>. Add <code>source_workload_namespace</code> to the <code>by</code> clause to see that it's outside's curl. Filter with <code>!="mutual_tls"</code> rather than matching a specific value.</p></li>
 
 <li><strong>Stretch: see it as a graph.</strong> Kiali draws the mesh from these same metrics.
 <pre><code>kubectl apply -f samples/addons/kiali.yaml
