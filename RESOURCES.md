@@ -42,6 +42,10 @@ Current Istio release when this was written: **1.32.1** (2 Dec 2026). Supported 
   Ingress with Gateway API, plus its "mesh traffic" section on pointing a `parentRef` at a Service. Use for: ingress, and choosing between the Gateway API and the classic API.
 - [Gateway API docs](https://gateway-api.sigs.k8s.io/)
   The upstream spec: `allowedRoutes`, cross-namespace `parentRefs`, and the route status conditions (Accepted, ResolvedRefs) that Istio's docs don't explain. Use for: route debugging and shared-gateway governance.
+- [Istio docs: Istio Standard Metrics](https://istio.io/latest/docs/reference/config/metrics/)
+  Every metric and label (`reporter`, `connection_security_policy`, `destination_version`, ...). Use for: writing alerts and dashboards.
+- [Istio docs: Troubleshoot ztunnel](https://istio.io/latest/docs/ambient/usage/troubleshoot-ztunnel/)
+  ztunnel logs, `ztunnel-config` commands, and which metrics ztunnel emits (TCP only). Use for: ambient on-call.
 - [Istio docs: Debugging Envoy and istiod](https://istio.io/latest/docs/ops/diagnostic-tools/proxy-cmd/)
   `istioctl proxy-status` and `proxy-config`. Use for: on-call debugging.
 - [Istio news / release notes](https://istio.io/latest/news/)

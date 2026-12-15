@@ -1,0 +1,62 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Reference · Metrics</title>
+<link rel="stylesheet" href="../assets/course.css">
+</head>
+<body>
+<main>
+
+<nav class="crumbs">Learn Istio · Reference · from <a href="../lessons/0007-read-the-mesh.html">Lesson 7</a> · <a href="ingress.html">Ingress</a> · <a href="waypoints.html">Waypoints</a> · <a href="mtls.html">mTLS</a></nav>
+
+<h1>Metrics</h1>
+<p class="subtitle">Istio's standard metrics, who emits them, and on-call queries. Istio 1.32.</p>
+
+<h2>Metrics</h2>
+<table>
+<tr><th>HTTP (sidecar, gateway, waypoint)</th><th>TCP (all of them, including ztunnel)</th></tr>
+<tr><td><code>istio_requests_total</code><br><code>istio_request_duration_milliseconds</code><br><code>istio_request_bytes</code>, <code>istio_response_bytes</code></td>
+<td><code>istio_tcp_connections_opened_total</code><br><code>istio_tcp_connections_closed_total</code><br><code>istio_tcp_sent_bytes_total</code>, <code>istio_tcp_received_bytes_total</code></td></tr>
+</table>
+
+<h2>Key labels</h2>
+<table>
+<tr><th>Label</th><th>Use</th></tr>
+<tr><td><code>reporter</code></td><td><code>source</code> (client sidecar, gateway) or <code>destination</code> (server sidecar). The waypoint's value: see Lesson 7, step 5. <strong>Always pick one per path.</strong></td></tr>
+<tr><td><code>source_workload</code>, <code>source_principal</code></td><td>Who called. <code>unknown</code> for clients outside the mesh.</td></tr>
+<tr><td><code>destination_service_name</code>, <code>destination_workload</code>, <code>destination_version</code></td><td>Who was called, and which canary version</td></tr>
+<tr><td><code>response_code</code>, <code>response_flags</code></td><td>HTTP outcome and Envoy's reason flags (HTTP metrics only)</td></tr>
+<tr><td><code>connection_security_policy</code></td><td><code>mutual_tls</code> or not: who STRICT would cut off</td></tr>
+</table>
+
+<h2>What each mode gives you</h2>
+<table>
+<tr><th></th><th>HTTP metrics</th><th>TCP metrics</th></tr>
+<tr><td>Sidecar</td><td>Every meshed workload, from both ends</td><td>Yes</td></tr>
+<tr><td>Ambient, ztunnel only</td><td><strong>None</strong>: no <code>response_code</code></td><td>Yes, with identities</td></tr>
+<tr><td>Ambient + waypoint</td><td>From the waypoint, for traffic that reaches it</td><td>Yes</td></tr>
+</table>
+
+<h2>Queries</h2>
+<pre><code><span class="out"># callers of X (server-side view)</span>
+sum by (source_workload) (rate(istio_requests_total{destination_service_name="X", reporter!="source"}[5m]))
+<span class="out"># error rate by code</span>
+sum by (response_code) (rate(istio_requests_total{destination_service_name="X", reporter!="source"}[5m]))
+<span class="out"># canary comparison</span>
+sum by (destination_version, response_code) (rate(istio_requests_total{destination_service_name="X", reporter!="source"}[5m]))
+<span class="out"># who isn't using mTLS (run before STRICT)</span>
+sum by (source_workload, destination_workload, connection_security_policy) (istio_tcp_connections_opened_total{destination_workload_namespace="NS"})</code></pre>
+
+<h2>Setup (demo only)</h2>
+<pre><code>kubectl apply -f samples/addons/prometheus.yaml            <span class="out"># svc/prometheus:9090, istio-system</span>
+kubectl apply -f samples/addons/kiali.yaml                 <span class="out"># svc/kiali:20001</span>
+kubectl port-forward -n istio-system svc/prometheus 9090:9090
+curl -s localhost:9090/api/v1/query --data-urlencode 'query=…'</code></pre>
+
+<footer>Sources: <a href="https://istio.io/latest/docs/reference/config/metrics/">standard metrics</a> · <a href="https://istio.io/latest/docs/tasks/observability/metrics/querying-metrics/">querying metrics</a> · <a href="https://istio.io/latest/docs/ambient/usage/verify-mtls-enabled/">verify mTLS (ambient)</a> · <a href="https://istio.io/latest/docs/ambient/usage/troubleshoot-ztunnel/">troubleshoot ztunnel</a> · <a href="https://istio.io/latest/docs/ops/integrations/prometheus/">Prometheus integration</a>. Service names checked against the 1.32.1 <code>samples/addons</code>.</footer>
+
+</main>
+</body>
+</html>
