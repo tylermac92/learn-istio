@@ -60,3 +60,9 @@ When a policy can't be evaluated or doesn't match, the request is denied. Exampl
 **Waypoint**:
 An optional Envoy proxy, deployed as its own Deployment (a Gateway API `Gateway` with class `istio-waypoint`), that gives ambient-mode traffic L7 features. Traffic uses it once the namespace or Service carries `istio.io/use-waypoint`. Policies reach it through `targetRefs`. It forwards with its own identity, not the caller's.
 _Avoid_: "ambient sidecar" (it's not in the pod)
+
+## Ingress
+
+**Ingress gateway**:
+A standalone Envoy at the edge of the mesh that brings outside traffic in. With the Gateway API it's a `Gateway` with `gatewayClassName: istio`, and Istio auto-deploys it as `<name>-istio`. It calls backends with its own mesh identity, not the end user's.
+_Avoid_: "ingress controller" (the generic Kubernetes term; here it's Istio's Envoy)
