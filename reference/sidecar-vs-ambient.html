@@ -52,7 +52,7 @@ kubectl delete authorizationpolicy -n NS OLD_L7_SELECTOR_POLICY   <span class="o
 
 <h2>Mixed mesh</h2>
 <ul>
-<li>Sidecar → ambient service with a waypoint: skips the waypoint, so its L7 policies don't apply. Contain it with an L4 policy on the destination that allows only <code>sa/waypoint</code> (Lesson 4).</li>
+<li>Sidecar → ambient service with a waypoint: skips the waypoint, so its L7 policies don't apply (Lesson 9 lab: ambient caller 403, sidecar caller 200). An L4 policy on the destination that allows only <code>sa/waypoint</code> (Lesson 4) closes the hole, but it also <em>refuses</em> sidecar callers outright. In a mixed mesh, pick one per service: sidecar callers skip L7 policy, or sidecar callers can't call it at all.</li>
 <li>After migrating: ztunnel reports as <code>reporter="source"</code>, waypoints as <code>reporter="waypoint"</code>; no metrics merging; <code>proxy-status</code> doesn't list ztunnel workloads, so use <code>istioctl ztunnel-config workloads</code>.</li>
 </ul>
 

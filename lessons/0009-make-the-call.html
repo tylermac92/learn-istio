@@ -141,7 +141,7 @@ EOF</code></pre></li>
   echo -n "$ns: "
   kubectl exec -n $ns deploy/curl -- curl -s -o /dev/null -w "%{http_code}\n" http://httpbin.flip:8000/headers
 done</code></pre>
-<p>The docs predict <code>amb: 403</code> and <code>side: 200</code>. The sidecar client goes straight to flip's ztunnel and never reaches the waypoint. Tell me what you got. If <code>amb</code> shows <code>200</code>, give the policy a few seconds and try again.</p>
+<p>The docs predict <code>amb: 403</code> and <code>side: 200</code>. The sidecar client goes straight to flip's ztunnel and never reaches the waypoint. Tell me what you got. If <code>amb</code> shows <code>200</code>, give the policy a few seconds and try again.<span class="note">On the learner's run (kind, Istio 1.32.1): <code>amb: 403</code>, <code>side: 200</code>, as the docs predict.</span></p>
 <p>This is the mixed-mesh gap. While any of a service's callers still run sidecars, its waypoint L7 policies don't apply to them. The fix is either to migrate those callers too, or to add an L4 policy on the destination that allows only the waypoint's identity, which you did in Lesson 4. With that L4 policy in place, the sidecar caller is refused instead of let through.</p></li>
 
 <li><strong>Stretch: roll it back.</strong> The docs' rollback table, from "pods restarted": put the injection label back and restart. Then delete the waypoint and the policy first, because a sidecar namespace doesn't use them:
