@@ -1,0 +1,209 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Lesson 9 · Make the call</title>
+<link rel="stylesheet" href="../assets/course.css">
+</head>
+<body>
+<main>
+
+<nav class="crumbs">Learn Istio · Lesson 9 · <a href="0008-change-the-engine-in-flight.html">← Lesson 8</a> · <a href="../reference/sidecar-vs-ambient.html">Reference: sidecar vs ambient</a> · <a href="../reference/mesh-anatomy.html">Reference: mesh anatomy</a> · <a href="../GLOSSARY.md">Glossary</a></nav>
+
+<h1>Make the call</h1>
+<p class="subtitle">Sidecar or ambient, for your team. Measure what each mode costs in your own cluster, move one namespace from sidecar to ambient the way the docs prescribe, and find the gap a mixed mesh leaves open.</p>
+
+<p>The first line of your mission says you need to "make, and defend, the sidecar vs ambient data-plane decision". For eight lessons you've run both modes side by side, and every lesson ended with a note for this decision. Today you turn those notes into a recommendation your team can argue with. It isn't all-or-nothing: Istio's own overview says "You can opt certain namespaces or workloads into each mode."<span class="note"><a href="https://istio.io/latest/docs/overview/dataplane-modes/">Sidecar or ambient?</a></span></p>
+
+<div class="win"><b>Today's win</b>: a one-page decision record for your team, backed by numbers from your own cluster and by a real sidecar-to-ambient migration that you ran and can roll back.</div>
+
+<h2>Warm-up from Lesson 4</h2>
+
+<div class="quiz" data-answer="b" data-why="You saw it in Lesson 4: under PERMISSIVE, the outside client's plaintext went straight to the pod and got 200 despite the waypoint's L7 policy. A waypoint policy only applies to traffic that actually reaches the waypoint. Today you'll find a second kind of caller that skips it.">
+  <p class="q">A plaintext client outside the mesh calls an ambient Service that has a waypoint with an L7 ALLOW policy. What happened in your lab?</p>
+  <button data-k="a">The waypoint blocked it with a 403</button>
+  <button data-k="b">It skipped the waypoint and got 200</button>
+  <button data-k="c">ztunnel reset it before reaching the pod</button>
+</div>
+
+<h2>The idea</h2>
+
+<p><strong>The docs frame the choice around one question: how much of your traffic needs L7?</strong> "Users often deploy a mesh to enable a zero-trust security posture as a first-step and then selectively enable L7 capabilities as needed. Ambient mesh allows those users to bypass the cost of L7 processing entirely when it's not needed." Ambient gives every pod mTLS, L4 policy and TCP metrics. Anything that reads HTTP (L7 policy, weighted routing, request metrics) needs a waypoint. You learned that the hard way in Lessons 3 to 7.</p>
+
+<p>The comparison table on the same page, cut down to the rows that matter for your mission:</p>
+<table>
+<tr><th></th><th>Sidecar</th><th>Ambient</th></tr>
+<tr><td>Adding workloads</td><td>"Label a namespace and restart all pods"</td><td>"Label a namespace - no pod restart required"</td></tr>
+<tr><td>Incremental deployment</td><td>"Binary: sidecar is injected or it isn't"</td><td>"Gradual: L4 is always on, L7 can be added by configuration"</td></tr>
+<tr><td>Who manages the proxies</td><td>"Application developer"</td><td>"Platform administrator"</td></tr>
+<tr><td>Average resource cost</td><td>"Large"</td><td>"Small"</td></tr>
+<tr><td>Latency (p90/p99)</td><td>0.63–0.88 ms</td><td>0.16–0.20 ms; through a waypoint, 0.40–0.50 ms</td></tr>
+<tr><td>Kubernetes Jobs</td><td>"Complicated by long life of sidecar"</td><td>"Transparent"</td></tr>
+<tr><td>Security model</td><td>"Strongest: each workload has its own keys"</td><td>"Strong: each node agent has only the keys for workloads on that node"</td></tr>
+<tr><td>Compromised pod gives access to mesh keys</td><td>Yes</td><td>No</td></tr>
+<tr><td>Support</td><td>"Stable, including multi-cluster"</td><td>"Stable, only single-cluster"</td></tr>
+</table>
+
+<p><strong>Some things rule ambient out entirely.</strong> The migration guide lists "hard blockers, migration is not possible until these are resolved":<span class="note"><a href="https://istio.io/latest/docs/ambient/migrate/">Migrate from Sidecar to Ambient</a>. The overview page also lists multi-cluster as unsupported in ambient, while the <a href="https://istio.io/latest/docs/releases/feature-stages/">feature status page</a> lists ambient multi-network multicluster as Beta. Multi-cluster is out of your mission's scope anyway.</span></p>
+<ul>
+<li>VM workloads in the mesh.</li>
+<li>SPIRE as the certificate provider.</li>
+<li>PeerAuthentication with <code>mode: DISABLE</code>, because "Ambient always enforces mTLS between mesh workloads."</li>
+<li>Primary-remote multicluster.</li>
+</ul>
+<p>Two more are limitations rather than blockers: <code>EnvoyFilter</code> is "not supported on waypoints", and VirtualService in ambient is Alpha, so routing moves to HTTPRoute (you already use HTTPRoute, from Lesson 5).</p>
+
+<p><strong>Migration is per namespace, reversible, and the order is strict.</strong> The documented sequence, and the warning that comes with it: "Failing to follow this sequence can result in traffic being processed by neither sidecar nor ztunnel."<span class="note"><a href="https://istio.io/latest/docs/ambient/migrate/enable-ambient-mode/">Enable ambient mode</a></span></p>
+<ol>
+<li>Activate waypoints, if the namespace needs L7.</li>
+<li>Label the namespace <code>istio.io/dataplane-mode=ambient</code>. Pods keep their sidecars for now: "The sidecar takes precedence over ztunnel for pods that have both."</li>
+<li>Remove the injection label. This "alone does not remove existing sidecars."</li>
+<li>Restart the pods. They come back without sidecars.</li>
+<li>Immediately delete selector-based L7 AuthorizationPolicies. If you've done Lesson 3, you know why: once ztunnel enforces them, the L7 conditions are dropped and the policy locks everyone out.</li>
+</ol>
+
+<p><strong>A mixed mesh has a gap.</strong> "Traffic from sidecar mode workloads bypasses waypoint proxies. … L7 policies on the waypoint are not enforced for that traffic until the source workload is also migrated to ambient mode." The same page warns that if you have L7 policies, "zero-downtime migration is not currently possible". You'll see the gap for yourself in step 6.</p>
+
+<div class="quiz" data-answer="c" data-why="The sidecar sees an ambient destination and sends HBONE straight to the destination pod's ztunnel. The waypoint never sees the request, so its L7 DENY isn't applied. ztunnel enforces only L4, and the request carries a valid mesh identity, so it gets through. The docs list this as a known limitation.">
+  <p class="q">An ambient Service has a waypoint with an L7 DENY on <code>/headers</code>. A <strong>sidecar</strong> client calls <code>/headers</code>. What does it get?</p>
+  <button data-k="a">403 from the waypoint, like ambient callers</button>
+  <button data-k="b">403 from its own sidecar before sending</button>
+  <button data-k="c">200, its request never reaches the waypoint</button>
+</div>
+
+<h2>Lab · about 10 minutes</h2>
+<p>Use your <code>istio-testing</code> cluster. If you paused it for Lesson 8, <code>docker start istio-testing-control-plane</code> and <code>kubectl config use-context kind-istio-testing</code>. Work from <code>istio-1.32.1/</code> as usual. Prometheus from Lesson 7 should still be installed.</p>
+
+<ol class="steps">
+<li><strong>Open Prometheus and bring back the query helper.</strong> In your second terminal:
+<pre><code>kubectl port-forward -n istio-system svc/prometheus 9090:9090</code></pre>
+In your first terminal, define <code>q</code> again (it's Lesson 7's helper):
+<pre><code>q() {
+  curl -s localhost:9090/api/v1/query --data-urlencode "query=$1" | python3 -c '
+import sys, json
+for r in json.load(sys.stdin)["data"]["result"]:
+    print(round(float(r["value"][1])), " ".join(f"{k}={v}" for k, v in sorted(r["metric"].items())))'
+}</code></pre></li>
+
+<li><strong>What does each mode cost here?</strong> Every Istio proxy container is named <code>istio-proxy</code>: sidecars, ztunnel, waypoints and gateways. First, prove the query can return data (Lesson 7's habit). Prometheus scrapes container memory from the kubelet:
+<pre><code>q 'count(container_memory_working_set_bytes{container="istio-proxy"})'   <span class="out"># must be more than 0</span></code></pre>
+Then memory per proxy, in MB:
+<pre><code>q 'sum by (namespace, pod) (container_memory_working_set_bytes{container="istio-proxy"}) / 1e6'</code></pre>
+Sort the rows into three groups:
+<ul>
+<li>One sidecar per <code>side</code> pod.</li>
+<li>One ztunnel per node, in <code>istio-system</code>.</li>
+<li>The <code>amb</code> waypoint and the <code>edge-istio</code> gateway.</li>
+</ul>
+These are idle lab numbers, not production ones. What matters is the shape: sidecar cost grows with every pod, while ztunnel cost grows with nodes, plus whatever waypoints you choose to run. Write down the per-sidecar and per-ztunnel figures for the explain-back. If the count is 0, tell me and use <code>kubectl get pods -A</code> container counts instead.</li>
+
+<li><strong>A sidecar namespace to migrate.</strong>
+<pre><code>kubectl create ns flip
+kubectl label ns flip istio-injection=enabled
+kubectl apply -n flip -f samples/httpbin/httpbin.yaml
+kubectl rollout status -n flip deploy/httpbin
+kubectl get pods -n flip                         <span class="out"># READY 2/2: app + sidecar</span>
+kubectl exec -n amb deploy/curl -- curl -s -o /dev/null -w "%{http_code}\n" http://httpbin.flip:8000/get</code></pre></li>
+
+<li><strong>Migrate it, in the documented order.</strong> There are no L7 policies yet, so you can skip step 1 of the order. Label it ambient first, and check before you touch the sidecars:
+<pre><code>kubectl label ns flip istio.io/dataplane-mode=ambient
+istioctl ztunnel-config workloads -n istio-system | grep flip   <span class="out"># HBONE, while still 2/2</span>
+kubectl label ns flip istio-injection-
+kubectl rollout restart -n flip deploy/httpbin
+kubectl rollout status -n flip deploy/httpbin
+kubectl get pods -n flip                         <span class="out"># READY 1/1: no sidecar</span>
+istioctl proxy-status | grep flip                <span class="out"># nothing: proxy-status doesn't list ztunnel workloads</span></code></pre>
+No app redeploy and no config change: one restart. Run the curl from step 3 again. It should still print <code>200</code>.</li>
+
+<li><strong>Give flip a waypoint and an L7 rule.</strong> Deny <code>/headers</code> at the waypoint:
+<pre><code>istioctl waypoint apply -n flip --enroll-namespace --wait
+kubectl apply -f - &lt;&lt;EOF
+apiVersion: security.istio.io/v1
+kind: AuthorizationPolicy
+metadata:
+  name: no-headers
+  namespace: flip
+spec:
+  targetRefs:
+  - kind: Service
+    group: ""
+    name: httpbin
+  action: DENY
+  rules:
+  - to:
+    - operation:
+        paths: ["/headers"]
+EOF</code></pre></li>
+
+<li><strong>Who does the rule stop?</strong> Call <code>/headers</code> from an ambient client and a sidecar client:
+<pre><code>for ns in amb side; do
+  echo -n "$ns: "
+  kubectl exec -n $ns deploy/curl -- curl -s -o /dev/null -w "%{http_code}\n" http://httpbin.flip:8000/headers
+done</code></pre>
+<p>The docs predict <code>amb: 403</code> and <code>side: 200</code>. The sidecar client goes straight to flip's ztunnel and never reaches the waypoint. Tell me what you got. If <code>amb</code> shows <code>200</code>, give the policy a few seconds and try again.</p>
+<p>This is the mixed-mesh gap. While any of a service's callers still run sidecars, its waypoint L7 policies don't apply to them. The fix is either to migrate those callers too, or to add an L4 policy on the destination that allows only the waypoint's identity, which you did in Lesson 4. With that L4 policy in place, the sidecar caller is refused instead of let through.</p></li>
+
+<li><strong>Stretch: roll it back.</strong> The docs' rollback table, from "pods restarted": put the injection label back and restart. Then delete the waypoint and the policy first, because a sidecar namespace doesn't use them:
+<pre><code>kubectl delete authorizationpolicy -n flip no-headers
+istioctl waypoint delete waypoint -n flip
+kubectl label ns flip istio.io/use-waypoint- istio.io/dataplane-mode- istio-injection=enabled
+kubectl rollout restart -n flip deploy/httpbin
+kubectl get pods -n flip                         <span class="out"># 2/2 again</span></code></pre></li>
+
+<li><strong>Clean up.</strong>
+<pre><code>kubectl delete ns flip</code></pre></li>
+</ol>
+
+<h2>Check your model</h2>
+
+<div class="quiz" data-answer="a" data-why="Removing the injection label and restarting first means the new pods come up with no sidecar, and ztunnel isn't capturing them either because the namespace isn't enrolled yet. They're out of the mesh, and their callers' mTLS or policy expectations break. That's the docs' warning: 'processed by neither sidecar nor ztunnel'.">
+  <p class="q">Someone removes <code>istio-injection</code> and restarts <em>before</em> adding the ambient label. What state are the pods in?</p>
+  <button data-k="a">No sidecar and no ztunnel: outside the mesh</button>
+  <button data-k="b">Still sidecars, because the old injection is cached</button>
+  <button data-k="c">Ambient, because ambient mode is the cluster default</button>
+</div>
+
+<div class="quiz" data-answer="c" data-why="EnvoyFilter is not supported on waypoints, so those services can't move with their current config. Everything else can. The docs designed migration to be per namespace, so a mixed mesh is a supported answer, as long as you account for sidecar callers skipping waypoints.">
+  <p class="q">Three of your forty services depend on <code>EnvoyFilter</code>. Nothing else blocks ambient. What does that do to the decision?</p>
+  <button data-k="a">Ambient is impossible for the whole cluster</button>
+  <button data-k="b">Rewrite all three filters before migrating anything</button>
+  <button data-k="c">Those three stay sidecar; others can move</button>
+</div>
+
+<h2>Your evidence, lesson by lesson</h2>
+<table>
+<tr><th>Lesson</th><th>What you saw</th><th>What it means for the decision</th></tr>
+<tr><td><a href="0001-two-ways-into-the-mesh.html">1</a> Install</td><td>Sidecars are containers in your pods; ambient pods are untouched</td><td>Ambient onboarding needs no restarts and no pod spec changes</td></tr>
+<tr><td><a href="0002-close-the-plaintext-door.html">2</a>, <a href="0003-who-is-allowed.html">3</a> mTLS and policy</td><td>Same mTLS. ztunnel enforces only L4: an L7 ALLOW locks everyone out, an L7 DENY fails open</td><td>In ambient, every L7 policy needs a waypoint and <code>targetRefs</code>, or it does the wrong thing</td></tr>
+<tr><td><a href="0004-give-ambient-its-l7-back.html">4</a> Waypoints</td><td>Plaintext bypassed the waypoint. The waypoint's identity needs an L4 allow</td><td>Ambient L7 security needs STRICT plus an L4 policy that allows only the waypoint</td></tr>
+<tr><td><a href="0005-canary-by-weight.html">5</a> Traffic shifting</td><td>The same HTTPRoute works in both modes; outside callers saw no split</td><td>Canary releases work in either mode; in ambient, only through the waypoint</td></tr>
+<tr><td><a href="0006-the-front-door.html">6</a> Ingress</td><td>The gateway skipped amb's waypoint until <code>ingress-use-waypoint</code></td><td>One more label to standardize if you go ambient</td></tr>
+<tr><td><a href="0007-read-the-mesh.html">7</a> Observability</td><td>Sidecars report every request twice; ztunnel reports only TCP; waypoints report <code>reporter="waypoint"</code></td><td>Ambient services without a waypoint have no request metrics; dashboards differ by mode</td></tr>
+<tr><td><a href="0008-change-the-engine-in-flight.html">8</a> Upgrades</td><td>Sidecar canary: restart every workload, at your own pace</td><td>Ambient: no app restarts, but ztunnel upgrades disrupt a node; Helm is the documented path</td></tr>
+<tr><td>9 Today</td><td>Your memory numbers; a one-restart migration; the sidecar-caller gap</td><td>Migration is per namespace and reversible; a mixed mesh needs care with L7 policy</td></tr>
+</table>
+
+<h2>Explain it back</h2>
+<p>Answer in chat. This is the decision record you'd bring to your team, so write it for them, not for me:</p>
+<blockquote><p>
+1. <strong>Recommendation:</strong> sidecar, ambient, or mixed (and if mixed, which workloads go where).<br>
+2. <strong>Three reasons</strong>, each tied to something you saw in a lab, including today's memory numbers scaled to your real cluster's pod and node counts.<br>
+3. <strong>Blockers checked:</strong> VMs, SPIRE, <code>PeerAuthentication DISABLE</code>, <code>EnvoyFilter</code>, multi-cluster. Which ones apply to your team?<br>
+4. <strong>The biggest risk</strong> of your choice, and how you'd contain it.<br>
+5. <strong>What would make you reverse it</strong>, and how hard reversing would be.
+</p></blockquote>
+<p>Also tell me what step 6 printed for <code>amb</code> and <code>side</code>, and what the step 2 memory numbers were.</p>
+
+<h2>Read next</h2>
+<p><strong>Primary source:</strong> <a href="https://istio.io/latest/docs/ambient/migrate/">Istio docs: Migrate from Sidecar to Ambient</a>, including its <a href="https://istio.io/latest/docs/ambient/migrate/enable-ambient-mode/">Enable ambient mode</a> page. Read the full guide even if you pick sidecar, because its list of blockers and limitations is the most precise statement of what ambient can't do yet. Its comparison table is on <a href="https://istio.io/latest/docs/overview/dataplane-modes/">Sidecar or ambient?</a>.</p>
+<p>The blockers, the migration order, the rollback table and the mixed-mesh gaps are on one page: the <a href="../reference/sidecar-vs-ambient.html">sidecar vs ambient reference</a>.</p>
+
+<p class="ask">Something in your team's setup that doesn't fit the table, like Jobs, server-first protocols, or a service your developers tune with EnvoyFilter? Bring it to me, and we'll work out where it lands.</p>
+
+<footer>Written for Istio 1.32.1 (December 2026). This completes the mission's core path. From here, follow-up lessons go where your decision points: retries and timeouts, tracing, or a production runbook.</footer>
+
+</main>
+<script src="../assets/quiz.js"></script>
+</body>
+</html>

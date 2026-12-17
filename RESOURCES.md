@@ -60,6 +60,12 @@ Current Istio release when this was written: **1.32.1** (2 Dec 2026). Supported 
 - [Istio community page](https://istio.io/community/)
   The official entry point to Slack and GitHub discussions. User Q&A has moved from discuss.istio.io (now read-only) to [GitHub](https://discuss.istio.io/t/istio-discussions-are-moving-to-github/17855) and Slack. Use for: production war stories, "is this a bug?".
 
+## Migration (Lesson 9)
+- [Istio docs: Migrate from Sidecar to Ambient](https://istio.io/latest/docs/ambient/migrate/)
+  The most precise list of what ambient can't do yet (hard blockers, limitations), plus the resource mapping table. Use for: the decision and the migration plan.
+- [Istio docs: Enable ambient mode](https://istio.io/latest/docs/ambient/migrate/enable-ambient-mode/)
+  The per-namespace order, the rollback table, and what changes in metrics after migration. Use for: the runbook.
+
 ## Gaps
 - No vetted long-form book or course yet. Look for an up-to-date (ambient-era) book or the Istio Certified Associate syllabus.
-- No production-scale operations guide (upgrades, canary control-plane revisions) captured yet.
+- Upgrades are now covered by the canary and ambient Helm upgrade pages; a production-scale ops guide (capacity, SLOs) is still missing.

@@ -1,0 +1,65 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Reference · Sidecar vs ambient</title>
+<link rel="stylesheet" href="../assets/course.css">
+</head>
+<body>
+<main>
+
+<nav class="crumbs">Learn Istio · Reference · from <a href="../lessons/0009-make-the-call.html">Lesson 9</a> · <a href="mesh-anatomy.html">Mesh anatomy</a> · <a href="waypoints.html">Waypoints</a> · <a href="authorization.html">Authorization</a> · <a href="metrics.html">Metrics</a> · <a href="upgrades.html">Upgrades</a></nav>
+
+<h1>Sidecar vs ambient</h1>
+<p class="subtitle">Blockers, migration order, rollback and mixed-mesh gaps. Istio 1.32. Sources: <a href="https://istio.io/latest/docs/overview/dataplane-modes/">Sidecar or ambient?</a>, <a href="https://istio.io/latest/docs/ambient/migrate/">Migrate from Sidecar to Ambient</a>, <a href="https://istio.io/latest/docs/ambient/migrate/enable-ambient-mode/">Enable ambient mode</a>.</p>
+
+<h2>At a glance</h2>
+<table>
+<tr><th></th><th>Sidecar</th><th>Ambient</th></tr>
+<tr><td>L4 (mTLS, L4 policy, TCP metrics)</td><td>Sidecar</td><td>ztunnel, always on</td></tr>
+<tr><td>L7 (L7 policy, HTTPRoute, request metrics)</td><td>Both sidecars (2 hops)</td><td>Waypoint only (1 hop), opt in</td></tr>
+<tr><td>Onboarding</td><td>Label + restart every pod</td><td>Label, no restart</td></tr>
+<tr><td>Cost grows with</td><td>Pods</td><td>Nodes, plus waypoints</td></tr>
+<tr><td>Key exposure if a pod is compromised</td><td>Mesh keys exposed</td><td>Not exposed</td></tr>
+<tr><td>Upgrade</td><td>Restart workloads, your pace</td><td>ztunnel/CNI in place per node; Helm</td></tr>
+<tr><td>Support</td><td>Stable, incl. multi-cluster, VMs</td><td>Stable, single cluster</td></tr>
+</table>
+
+<h2>Blockers and limitations</h2>
+<p>Hard blockers for ambient: VM workloads; SPIRE as certificate provider; <code>PeerAuthentication mode: DISABLE</code> (ambient always enforces mTLS); primary-remote multicluster.</p>
+<p>Limitations: <code>EnvoyFilter</code> not supported on waypoints; VirtualService is Alpha in ambient (use HTTPRoute); mixing VirtualService and HTTPRoute for one workload is undefined; sidecar callers bypass waypoints; ingress gateways bypass waypoints unless <code>istio.io/ingress-use-waypoint</code>.</p>
+
+<h2>Migrating a namespace</h2>
+<p>Order matters: get it wrong and traffic is "processed by neither sidecar nor ztunnel".</p>
+<pre><code>kubectl label ns NS istio.io/use-waypoint=waypoint      <span class="out"># 1. only if L7 is needed; waypoint must be READY</span>
+kubectl label ns NS istio.io/dataplane-mode=ambient     <span class="out"># 2. pods keep sidecars; sidecar wins</span>
+istioctl ztunnel-config workloads -n istio-system | grep NS   <span class="out">#    HBONE</span>
+kubectl label ns NS istio-injection-                    <span class="out"># 3. or istio.io/rev-</span>
+kubectl rollout restart deployment -n NS                <span class="out"># 4. pods come back 1/1</span>
+kubectl delete authorizationpolicy -n NS OLD_L7_SELECTOR_POLICY   <span class="out"># 5. immediately</span></code></pre>
+<p>Step 5 is urgent: ztunnel drops L7 conditions, so a selector ALLOW with only L7 rules denies everything, and so does a DENY rule that had no L4 conditions. Selector policies with only L4 rules are safe to keep. With L7 policies, "zero-downtime migration is not currently possible": plan a window.</p>
+
+<h2>Rollback</h2>
+<table>
+<tr><th>Got as far as</th><th>Undo</th></tr>
+<tr><td>1 waypoint activated</td><td><code>kubectl label ns NS istio.io/use-waypoint-</code></td></tr>
+<tr><td>2 ambient label</td><td><code>kubectl label ns NS istio.io/dataplane-mode-</code></td></tr>
+<tr><td>3 injection removed</td><td><code>kubectl label ns NS istio-injection=enabled</code></td></tr>
+<tr><td>4 pods restarted</td><td>Re-add injection label, then <code>kubectl rollout restart deployment -n NS</code>; check 2/2</td></tr>
+<tr><td>5 policies deleted</td><td>Restore from backup; delete same-named ambient resources first</td></tr>
+</table>
+
+<h2>Mixed mesh</h2>
+<ul>
+<li>Sidecar → ambient service with a waypoint: skips the waypoint, so its L7 policies don't apply. Contain it with an L4 policy on the destination that allows only <code>sa/waypoint</code> (Lesson 4).</li>
+<li>After migrating: ztunnel reports as <code>reporter="source"</code>, waypoints as <code>reporter="waypoint"</code>; no metrics merging; <code>proxy-status</code> doesn't list ztunnel workloads, so use <code>istioctl ztunnel-config workloads</code>.</li>
+</ul>
+
+<h2>Measure it</h2>
+<pre><code>q 'sum by (namespace, pod) (container_memory_working_set_bytes{container="istio-proxy"}) / 1e6'</code></pre>
+<p>Every Istio proxy container (sidecar, ztunnel, waypoint, gateway) is named <code>istio-proxy</code>.</p>
+
+</main>
+</body>
+</html>
