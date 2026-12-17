@@ -59,6 +59,14 @@ kubectl delete authorizationpolicy -n NS OLD_L7_SELECTOR_POLICY   <span class="o
 <h2>Measure it</h2>
 <pre><code>q 'sum by (namespace, pod) (container_memory_working_set_bytes{container="istio-proxy"}) / 1e6'</code></pre>
 <p>Every Istio proxy container (sidecar, ztunnel, waypoint, gateway) is named <code>istio-proxy</code>.</p>
+<p>Working set is what a proxy uses; <strong>requests</strong> are what the scheduler reserves, and usually what you pay for. Defaults in the 1.32.1 install values:</p>
+<table>
+<tr><th>Proxy</th><th>Requests</th><th>Count</th><th>Lab working set (idle)</th></tr>
+<tr><td>Sidecar</td><td>100m CPU, 128Mi</td><td>per pod</td><td>36–39 MB</td></tr>
+<tr><td>ztunnel</td><td>200m CPU, 512Mi</td><td>per node</td><td>6 MB</td></tr>
+<tr><td>Waypoint</td><td>100m CPU, 128Mi</td><td>per waypoint replica</td><td>32 MB</td></tr>
+</table>
+<p>By requests, one ztunnel costs as much as 4 sidecars in memory and 2 in CPU. Above about 4 meshed pods per node, ambient reserves less, before you count waypoints.</p>
 
 </main>
 </body>

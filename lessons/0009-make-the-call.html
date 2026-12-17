@@ -96,7 +96,7 @@ Sort the rows into three groups:
 <li>One ztunnel per node, in <code>istio-system</code>.</li>
 <li>The <code>amb</code> waypoint and the <code>edge-istio</code> gateway.</li>
 </ul>
-These are idle lab numbers, not production ones. What matters is the shape: sidecar cost grows with every pod, while ztunnel cost grows with nodes, plus whatever waypoints you choose to run. Write down the per-sidecar and per-ztunnel figures for the explain-back. If the count is 0, tell me and use <code>kubectl get pods -A</code> container counts instead.</li>
+These are idle lab numbers, not production ones. What matters is the shape: sidecar cost grows with every pod, while ztunnel cost grows with nodes, plus whatever waypoints you choose to run. Write down the per-sidecar and per-ztunnel figures for the explain-back. If the count is 0, tell me and use <code>kubectl get pods -A</code> container counts instead.<span class="note">The learner's run (kind, 1.32.1, idle): about 36–39 MB per sidecar, 6 MB for the one ztunnel, 32 MB for the waypoint, 34 MB for the gateway. Default <em>requests</em>, which is what reserves node capacity, come from the 1.32.1 install values: sidecar and waypoint 100m CPU / 128Mi; ztunnel 200m / 512Mi.</span></li>
 
 <li><strong>A sidecar namespace to migrate.</strong>
 <pre><code>kubectl create ns flip
